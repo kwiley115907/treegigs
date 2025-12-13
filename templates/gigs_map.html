@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="hero" style="margin-top:0">
+  <div class="kicker">Map</div>
+  <h2>Gigs Map</h2>
+  <p>Shows gigs with GPS coordinates. Use “Locate me” to zoom to your area.</p>
+</div>
+
+<div class="card" style="margin-top:12px">
+  <div class="actions" style="justify-content:flex-start">
+    <button class="btn primary" onclick="locateMe()">📍 Locate me</button>
+    <a class="btn ghost" href="/gigs">List view</a>
+  </div>
+  <div id="map" style="height: 420px; border-radius: 16px; margin-top:12px; overflow:hidden;"></div>
+</div>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+const gigs = {{ gigs|tojson }};
+const map = L.map('map').setView([27.8006, -97.3964], 11); // Corpus Christi-ish default
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; OpenStreetMap'
+}).addTo(map);
+
+gigs.forEach(g => {
+  const m = L.marker([g.gps_lat, g.gps_lng]).addTo(map);
+  m.bindPopup(`<b>#${g.id} ${g.title}</b><br>${g.service_type}<br><a href="/jobs/${g.id}">View details</a>`);
+});
+
+function locateMe(){
+  if(!navigator.geolocation){ alert("Geolocation not supported"); return; }
+  navigator.geolocation.getCurrentPosition((pos)=>{
+    const lat = pos.coords.latitude, lng = pos.coords.longitude;
+    map.setView([lat,lng], 14);
+    L.circle([lat,lng], {radius: 60}).addTo(map).bindPopup("You are here").openPopup();
+  }, (err)=>alert("GPS error: "+err.message), {enableHighAccuracy:true, timeout:10000});
+}
+</script>
+{% endblock %}

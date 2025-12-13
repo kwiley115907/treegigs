@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="hero" style="margin-top:0">
+  <div class="kicker">Account</div>
+  <h2>{{ current_user.display_name or current_user.email }}</h2>
+  <p>Role: <span class="chip open">{{ current_user.role }}</span></p>
+</div>
+
+<div class="grid">
+  <div class="card half">
+    <h3>Basic info</h3>
+    <form method="post" action="/account/save" class="form">
+      <div class="row">
+        <div>
+          <label>Display name</label>
+          <input name="display_name" value="{{ current_user.display_name or '' }}" placeholder="Name">
+        </div>
+        <div>
+          <label>Phone</label>
+          <input name="phone" value="{{ current_user.phone or '' }}" placeholder="(xxx) xxx-xxxx">
+        </div>
+      </div>
+
+      {% if current_user.role == "Contractor" %}
+        <label>Bio</label>
+        <textarea name="bio" rows="3" placeholder="Experience, specialties, etc.">{{ prof.bio if prof else '' }}</textarea>
+
+        <div class="row">
+          <div>
+            <label>Equipment (comma-separated)</label>
+            <input name="equipment" value="{{ prof.equipment if prof else '' }}" placeholder="Bucket truck, chipper, climber gear...">
+          </div>
+          <div>
+            <label>Service radius (miles)</label>
+            <input name="service_radius_miles" value="{{ prof.service_radius_miles if prof else 25 }}" type="number">
+          </div>
+        </div>
+
+        <label style="display:flex;gap:10px;align-items:center">
+          <input type="checkbox" name="insured" {% if prof and prof.insured %}checked{% endif %}>
+          I am insured
+        </label>
+      {% endif %}
+
+      <button class="btn primary">Save</button>
+    </form>
+  </div>
+
+  <div class="card half">
+    <h3>Role</h3>
+    <form method="post" action="/account/role" class="form">
+      <label>Switch role</label>
+      <select name="role">
+        <option value="Customer" {{ 'selected' if current_user.role=='Customer' else '' }}>Customer</option>
+        <option value="Contractor" {{ 'selected' if current_user.role=='Contractor' else '' }}>Contractor</option>
+      </select>
+      <button class="btn ghost">Update role</button>
+    </form>
+
+    <div class="empty" style="margin-top:12px">
+      Tip: Contractors should fill out bio + equipment to win more bids.
+    </div>
+  </div>
+</div>
+{% endblock %}

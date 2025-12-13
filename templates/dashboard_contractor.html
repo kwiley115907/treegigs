@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Contractor Dashboard</h2>
+
+<div class="stats">
+  <div class="stat">
+    <div class="label">Gigs to quote</div>
+    <div class="value">{{ gigs_to_quote|length }}</div>
+    <div class="hint">Open gigs you haven’t bid on</div>
+  </div>
+  <div class="stat">
+    <div class="label">My bids</div>
+    <div class="value">{{ my_bids|length }}</div>
+    <div class="hint">Quotes you’ve sent</div>
+  </div>
+  <div class="stat">
+    <div class="label">Upcoming jobs</div>
+    <div class="value">{{ upcoming|length }}</div>
+    <div class="hint">Accepted & in progress</div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="kicker">Work queue</div>
+    <h3>Gigs to quote</h3>
+    {% if gigs_to_quote %}
+      <table class="tbl">
+        <tr><th>Gig</th><th>Service</th><th>Address</th><th>Date</th><th></th></tr>
+        {% for g in gigs_to_quote %}
+        <tr>
+          <td>#{{ g.id }} — {{ g.title }}</td>
+          <td>{{ g.service_type }}</td>
+          <td>{{ g.address }}</td>
+          <td>{{ g.date_requested }}</td>
+          <td>
+            <a class="btn small primary" href="/bids/new?gig_id={{ g.id }}">Quote</a>
+            <a class="btn small outline" href="/jobs/{{ g.id }}">Details</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <div class="empty">No open gigs to quote right now. Check back soon.</div>
+    {% endif %}
+  </div>
+
+  <div class="card half">
+    <div class="kicker">Upcoming</div>
+    <h3>Jobs you won</h3>
+    {% if upcoming %}
+      <table class="tbl">
+        <tr><th>Gig</th><th>Status</th><th>Date</th><th></th></tr>
+        {% for g in upcoming %}
+        <tr>
+          <td>#{{ g.id }} — {{ g.title }}</td>
+          <td><span class="chip progress">In-Progress</span></td>
+          <td>{{ g.date_requested }}</td>
+          <td><a class="btn small outline" href="/jobs/{{ g.id }}">View</a></td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <div class="empty">No upcoming jobs yet. Quote more gigs to win work.</div>
+    {% endif %}
+  </div>
+
+  <div class="card half">
+    <div class="kicker">Quotes</div>
+    <h3>My recent bids</h3>
+    {% if my_bids %}
+      <table class="tbl">
+        <tr><th>Gig</th><th>Amount</th><th>Status</th><th></th></tr>
+        {% for b in my_bids %}
+        <tr>
+          <td>#{{ b.gig_id }}</td>
+          <td><strong>${{ '%.2f'|format(b.bid_amount) }}</strong></td>
+          <td>
+            {% if b.accepted %}
+              <span class="chip progress">Accepted</span>
+            {% else %}
+              <span class="chip open">Pending</span>
+            {% endif %}
+          </td>
+          <td><a class="btn small outline" href="/jobs/{{ b.gig_id }}">Details</a></td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <div class="empty">No bids yet. Start quoting open gigs to build momentum.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

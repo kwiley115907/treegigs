@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+  <div class="hero">
+    <div class="kicker">Tree Service Marketplace</div>
+    <h2>Make your next tree job effortless.</h2>
+    <p>Post a gig, get bids from nearby contractors, and track your job from Open → In-Progress → Completed.</p>
+
+    <div class="actions">
+      <a class="btn primary" href="/gigs/new">Post a Gig</a>
+      <a class="btn ghost" href="/gigs">Browse Gigs</a>
+      {% if current_user.is_authenticated %}
+        <a class="btn outline" href="/dashboard">Go to Dashboard</a>
+      {% else %}
+        <a class="btn outline" href="/signup">Create Account</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card third">
+      <div class="kicker">Customers</div>
+      <h3>Get bids fast</h3>
+      <p>Post details, location, and photos later if you want. Contractors bid quickly.</p>
+    </div>
+    <div class="card third">
+      <div class="kicker">Contractors</div>
+      <h3>Quote in seconds</h3>
+      <p>See open gigs, bid, and manage upcoming jobs from your dashboard.</p>
+    </div>
+    <div class="card third">
+      <div class="kicker">Tax-ready</div>
+      <h3>Export one-year history</h3>
+      <p>Customers can export a CSV of completed jobs for tax purposes.</p>
+    </div>
+  </div>
+{% endblock %}

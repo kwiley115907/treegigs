@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="hero" style="margin-top:0">
+  <div class="kicker">Create</div>
+  <h2>Post New Gig</h2>
+  <p>Add photos for faster bids. GPS can auto-fill if you allow location.</p>
+</div>
+
+<form method="post" class="form" enctype="multipart/form-data" style="margin-top:12px">
+  <div class="row">
+    <div>
+      <label>Title</label>
+      <input name="title" type="text" required>
+    </div>
+    <div>
+      <label>Date Requested</label>
+      <input name="date_requested" type="date" required>
+    </div>
+  </div>
+
+  <label>Description</label>
+  <textarea name="description" required rows="4"></textarea>
+
+  <div class="row">
+    <div>
+      <label>Service Type</label>
+      <select name="service_type" required>
+        <option>Tree Trim (Palm)</option>
+        <option>Tree Trim (Hardwood)</option>
+        <option>Take-Down (Palm)</option>
+        <option>Take-Down (Hardwood)</option>
+        <option>Up-root</option>
+        <option>Stump Grind</option>
+      </select>
+    </div>
+    <div>
+      <label>Price Estimate (optional)</label>
+      <input name="price_estimate" type="number" step="0.01">
+    </div>
+  </div>
+
+  <label>Address</label>
+  <textarea name="address" required rows="2"></textarea>
+
+  <div class="row">
+    <div>
+      <label>GPS Latitude</label>
+      <input name="gps_lat" id="gps_lat" type="text" placeholder="auto">
+    </div>
+    <div>
+      <label>GPS Longitude</label>
+      <input name="gps_lng" id="gps_lng" type="text" placeholder="auto">
+    </div>
+  </div>
+
+  <div class="actions" style="justify-content:flex-start">
+    <button type="button" class="btn ghost" onclick="fillGPS()">📍 Auto-fill GPS</button>
+  </div>
+
+  <label>Photos (optional)</label>
+  <input name="photos" type="file" accept="image/*" multiple>
+
+  <button class="btn primary">Create Gig</button>
+</form>
+
+<script>
+function fillGPS(){
+  if(!navigator.geolocation){ alert("Geolocation not supported"); return; }
+  navigator.geolocation.getCurrentPosition((pos)=>{
+    document.getElementById('gps_lat').value = pos.coords.latitude.toFixed(6);
+    document.getElementById('gps_lng').value = pos.coords.longitude.toFixed(6);
+  }, (err)=>{
+    alert("GPS error: " + err.message);
+  }, { enableHighAccuracy:true, timeout:10000 });
+}
+</script>
+{% endblock %}

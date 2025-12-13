@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Login</h2>
+<form method="post" action="{{ url_for('login') }}" autocomplete="on" class="form">
+  <label>Email</label>
+  <input id="login_email" name="email" type="email" placeholder="Email" required autocomplete="username">
+  <label>Password</label>
+  <input id="login_password" name="password" type="password" placeholder="Password" required autocomplete="current-password">
+  <button type="submit" class="btn">Log In</button>
+</form>
+{% endblock %}

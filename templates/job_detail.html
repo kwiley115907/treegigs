@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="hero" style="margin-top:0">
+  <div class="kicker">Gig #{{ gig.id }}</div>
+  <h2>{{ gig.title }}</h2>
+  <p>{{ gig.service_type }} • {{ gig.address }}</p>
+  <p>
+    {% if gig.status == "Open" %}<span class="chip open">Open</span>{% endif %}
+    {% if gig.status == "In-Progress" %}<span class="chip progress">In-Progress</span>{% endif %}
+    {% if gig.status == "Completed" %}<span class="chip done">Completed</span>{% endif %}
+  </p>
+</div>
+
+<div class="grid">
+  <div class="card half">
+    <div class="kicker">Details</div>
+    <h3>Description</h3>
+    <p>{{ gig.description }}</p>
+
+    <h3 style="margin-top:12px">Photos</h3>
+    {% if photos %}
+      <div style="display:flex; flex-wrap:wrap; gap:10px">
+        {% for p in photos %}
+          <a href="/static/uploads/{{ p.filename }}" target="_blank">
+            <img src="/static/uploads/{{ p.filename }}" style="width:110px;height:110px;object-fit:cover;border-radius:14px;border:1px solid rgba(255,255,255,.08)">
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty">No photos uploaded.</div>
+    {% endif %}
+
+    {% if current_user.is_authenticated and (current_user.role=='Admin' or current_user.id==gig.customer_id) %}
+      <form method="post" action="/jobs/{{ gig.id }}/photos" enctype="multipart/form-data" class="form" style="margin-top:12px">
+        <label>Add more photos</label>
+        <input name="photos" type="file" accept="image/*" multiple>
+        <button class="btn primary">Upload</button>
+      </form>
+    {% endif %}
+  </div>
+
+  <div class="card half">
+    <div class="kicker">Bids</div>
+    <h3>Contractor bids</h3>
+
+    {% if current_user.is_authenticated and current_user.role == 'Contractor' and gig.status == 'Open' %}
+      <div class="actions" style="justify-content:flex-start">
+        <a class="btn primary" href="/bids/new?gig_id={{ gig.id }}">Place a Bid</a>
+      </div>
+    {% endif %}
+
+    {% if bids %}
+      <table class="tbl" style="margin-top:10px">
+        <tr><th>Contractor</th><th>Bid</th><th>Status</th><th></th></tr>
+        {% for b in bids %}
+        <tr>
+          <td><a href="/contractors/{{ b.contractor_id }}">View profile</a></td>
+          <td><strong>${{ '%.2f'|format(b.bid_amount) }}</strong></td>
+          <td>{% if b.accepted %}<span class="chip progress">Accepted</span>{% else %}<span class="chip open">Pending</span>{% endif %}</td>
+          <td>
+            {% if current_user.is_authenticated and (current_user.id == gig.customer_id) and gig.status == 'Open' and not b.accepted %}
+              <form method="post" action="/bids/{{ b.id }}/accept" style="display:inline">
+                <button class="btn small primary">Accept</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <div class="empty">No bids yet.</div>
+    {% endif %}
+
+    {% if accepted %}
+      <div class="card" style="margin-top:12px">
+        <div class="kicker">Accepted bid</div>
+        <h3>Payment (placeholder)</h3>
+        <p>
+          Contractor: <a href="/contractors/{{ accepted.contractor_id }}">Profile</a><br>
+          Amount: <strong>${{ '%.2f'|format(accepted.bid_amount) }}</strong><br>
+          Fee ({{ gig.fee_percent|round(1) }}%): <strong>${{ '%.2f'|format(accepted.bid_amount * gig.fee_percent/100.0) }}</strong><br>
+          Total: <strong>${{ '%.2f'|format(accepted.bid_amount * (1 + gig.fee_percent/100.0)) }}</strong><br>
+          Status: <span class="chip progress">{{ gig.payment_status }}</span>
+        </p>
+        <div class="actions" style="justify-content:flex-start">
+          <a class="btn ghost" target="_blank" href="{{ paypal_url }}">Pay with PayPal</a>
+          <a class="btn outline" target="_blank" href="{{ stripe_url }}">Pay with Stripe</a>
+        </div>
+        {% if contractor_rating and contractor_rating.avg %}
+          <p style="color:var(--muted);margin-top:10px">
+            Contractor rating: <strong>{{ '%.1f'|format(contractor_rating.avg) }}/5</strong> ({{ contractor_rating.count }} reviews)
+          </p>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="kicker">Messages</div>
+    <h3>Gig chat</h3>
+
+    {% if current_user.is_authenticated %}
+      <div style="max-height:320px; overflow:auto; border:1px solid rgba(255,255,255,.08); border-radius:16px; padding:10px; background: rgba(0,0,0,.18)">
+        {% for m in messages %}
+          <div style="margin:8px 0">
+            <div style="font-size:12px; color: var(--muted)">
+              {{ m.created_at.strftime("%Y-%m-%d %H:%M") }} • User #{{ m.sender_id }}
+            </div>
+            <div style="padding:10px 12px; border-radius:14px; background: rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.06)">
+              {{ m.body }}
+            </div>
+          </div>
+        {% endfor %}
+        {% if not messages %}
+          <div class="empty">No messages yet.</div>
+        {% endif %}
+      </div>
+
+      <form method="post" action="/jobs/{{ gig.id }}/message" class="form" style="margin-top:12px">
+        <label>Send a message</label>
+        <textarea name="body" rows="3" placeholder="Ask questions, confirm details, schedule time…" required></textarea>
+        <button class="btn primary">Send</button>
+      </form>
+    {% else %}
+      <div class="empty">Log in to message.</div>
+    {% endif %}
+  </div>
+
+  {% if current_user.is_authenticated and current_user.id == gig.customer_id and gig.status == 'In-Progress' %}
+    <div class="card">
+      <h3>Finish job</h3>
+      <form method="post" action="/jobs/{{ gig.id }}/complete">
+        <button class="btn primary">Mark Completed</button>
+      </form>
+    </div>
+  {% endif %}
+
+  {% if current_user.is_authenticated and current_user.id == gig.customer_id and gig.status == 'Completed' %}
+    <div class="card">
+      <div class="kicker">Review</div>
+      <h3>Rate the contractor</h3>
+      <form method="post" action="/jobs/{{ gig.id }}/review" class="form">
+        <div class="row">
+          <div>
+            <label>Stars (1–5)</label>
+            <select name="stars" required>
+              <option value="5">5 - Excellent</option>
+              <option value="4">4 - Good</option>
+              <option value="3">3 - Okay</option>
+              <option value="2">2 - Poor</option>
+              <option value="1">1 - Bad</option>
+            </select>
+          </div>
+          <div>
+            <label>Comment (optional)</label>
+            <input name="comment" type="text" placeholder="Quick note…">
+          </div>
+        </div>
+        <button class="btn primary">Save review</button>
+      </form>
+    </div>
+  {% endif %}
+
+</div>
+{% endblock %}
