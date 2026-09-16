@@ -84,6 +84,7 @@
           <td>
             {% if not bid.accepted and gig.status == 'Open' %}
               <form method="post" action="/bids/{{ bid.id }}/accept" style="display:inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn small primary">Accept</button>
               </form>
             {% endif %}

@@ -2,6 +2,7 @@
 {% block content %}
 <h2>Bid on: #{{ gig.id }} — {{ gig.title }}</h2>
 <form method="post" class="form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="gig_id" value="{{ gig.id }}">
   <label>Bid Amount</label>
   <input name="bid_amount" type="number" step="0.01" required>

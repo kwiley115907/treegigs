@@ -10,6 +10,7 @@
   <div class="card half">
     <h3>Basic info</h3>
     <form method="post" action="/account/save" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="row">
         <div>
           <label>Display name</label>
@@ -49,6 +50,7 @@
   <div class="card half">
     <h3>Role</h3>
     <form method="post" action="/account/role" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Switch role</label>
       <select name="role">
         <option value="Customer" {{ 'selected' if current_user.role=='Customer' else '' }}>Customer</option>
@@ -61,5 +63,23 @@
       Tip: Contractors should fill out bio + equipment to win more bids.
     </div>
   </div>
+
+  {% if current_user.role == "Contractor" %}
+  <div class="card half">
+    <h3>Get paid</h3>
+    {% if current_user.stripe_charges_enabled %}
+      <p><span class="chip done">Stripe connected</span></p>
+      <p style="color:var(--muted)">Payouts are active — customers can pay you directly through Stripe when they accept your bid.</p>
+      <a class="btn ghost" href="{{ url_for('connect_onboard') }}">Manage Stripe account</a>
+    {% elif current_user.stripe_account_id %}
+      <p><span class="chip progress">Onboarding started</span></p>
+      <p style="color:var(--muted)">Stripe needs a few more details before you can get paid.</p>
+      <a class="btn primary" href="{{ url_for('connect_onboard') }}">Finish Stripe setup</a>
+    {% else %}
+      <p style="color:var(--muted)">Connect a Stripe account so customers can pay you directly for accepted jobs.</p>
+      <a class="btn primary" href="{{ url_for('connect_onboard') }}">Connect with Stripe</a>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

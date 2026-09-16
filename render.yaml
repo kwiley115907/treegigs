@@ -12,6 +12,18 @@ services:
         fromDatabase:
           name: treegigs-db
           property: connectionString
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      # Fill these in manually from your Stripe dashboard after the first deploy —
+      # see README.md for where to find each one.
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
 
 databases:
   - name: treegigs-db

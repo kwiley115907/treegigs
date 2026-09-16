@@ -2,6 +2,7 @@
 {% block content %}
 <h2>Login</h2>
 <form method="post" action="{{ url_for('login') }}" autocomplete="on" class="form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Email</label>
   <input id="login_email" name="email" type="email" placeholder="Email" required autocomplete="username">
   <label>Password</label>

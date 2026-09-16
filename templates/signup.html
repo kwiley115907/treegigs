@@ -2,6 +2,7 @@
 {% block content %}
 <h2>Sign Up</h2>
 <form method="post" action="{{ url_for('signup') }}" class="form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Display name (optional)</label>
   <input name="display_name" type="text" placeholder="Your name">
 

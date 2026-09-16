@@ -1,10 +1,13 @@
-import os, csv, io, sqlite3
+import os, csv, io
 from datetime import datetime, timedelta
-from werkzeug.utils import secure_filename
 
+from dotenv import load_dotenv
+load_dotenv()
+
+from werkzeug.utils import secure_filename
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    flash, abort, make_response
+    flash, abort, make_response, jsonify
 )
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import (
@@ -13,7 +16,12 @@ from flask_login import (
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask.cli import with_appcontext
+from flask_wtf.csrf import CSRFProtect
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+from sqlalchemy import inspect, text
 import click
+import stripe
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 DB_PATH = os.path.join(BASE_DIR, "treegigs.db")
@@ -33,13 +41,37 @@ app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "change-this-in-prod")
 app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH}")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
-# payment placeholders (replace later)
-app.config["PAYPAL_CHECKOUT_URL"] = os.getenv("PAYPAL_CHECKOUT_URL", "https://www.paypal.com/")
-app.config["STRIPE_CHECKOUT_URL"] = os.getenv("STRIPE_CHECKOUT_URL", "https://checkout.stripe.com/")
+# Cookie hardening. Keep SESSION_COOKIE_SECURE off only for local plain-HTTP dev.
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.getenv("SESSION_COOKIE_SECURE", "true").lower() != "false"
+app.config["REMEMBER_COOKIE_HTTPONLY"] = True
+app.config["REMEMBER_COOKIE_SECURE"] = app.config["SESSION_COOKIE_SECURE"]
+
+if app.config["SECRET_KEY"] == "change-this-in-prod":
+    app.logger.warning(
+        "SECRET_KEY is not set — using an insecure default. "
+        "Set the SECRET_KEY environment variable before deploying."
+    )
+
+# Stripe Connect
+stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
+app.config["STRIPE_PUBLISHABLE_KEY"] = os.getenv("STRIPE_PUBLISHABLE_KEY", "")
+app.config["STRIPE_WEBHOOK_SECRET"] = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+# Public base URL Stripe redirects back to, e.g. https://treegigs.onrender.com (no trailing slash).
+# Falls back to the incoming request's host if unset (fine for local dev).
+app.config["APP_BASE_URL"] = os.getenv("APP_BASE_URL", "")
 
 db = SQLAlchemy(app)
 login_manager = LoginManager(app)
 login_manager.login_view = "login"
+
+csrf = CSRFProtect(app)
+limiter = Limiter(get_remote_address, app=app, default_limits=["200 per day", "50 per hour"])
+
+def absolute_url(path: str) -> str:
+    base = app.config["APP_BASE_URL"].rstrip("/") if app.config["APP_BASE_URL"] else request.host_url.rstrip("/")
+    return f"{base}{path}"
 
 # ---------------- Models ----------------
 class User(db.Model, UserMixin):
@@ -50,6 +82,10 @@ class User(db.Model, UserMixin):
     display_name = db.Column(db.String(120))
     phone = db.Column(db.String(40))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    # Stripe Connect (contractors only): the connected account that receives payouts.
+    stripe_account_id = db.Column(db.String(255))
+    stripe_charges_enabled = db.Column(db.Boolean, default=False, nullable=False)
 
     def set_password(self, pw): self.password_hash = generate_password_hash(pw)
     def check_password(self, pw): return check_password_hash(self.password_hash, pw)
@@ -77,9 +113,11 @@ class Gig(db.Model):
     completed_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
-    # payment fields (placeholder)
+    # payment
     payment_status = db.Column(db.String(32), default="Unpaid", nullable=False)  # Unpaid | Pending | Paid
     fee_percent = db.Column(db.Float, default=10.0, nullable=False)
+    stripe_checkout_session_id = db.Column(db.String(255))
+    stripe_payment_intent_id = db.Column(db.String(255))
 
 class GigPhoto(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -122,49 +160,35 @@ def init_db():
     db.create_all()
     click.echo("Database initialized.")
 
-def _col_exists(db_file, table, col):
-    con = sqlite3.connect(db_file)
-    try:
-        cols = [r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()]
-        return col in cols
-    finally:
-        con.close()
+def _col_exists(engine, table, col):
+    return col in [c["name"] for c in inspect(engine).get_columns(table)]
 
 @app.cli.command("upgrade-db")
 @with_appcontext
 def upgrade_db():
     """
-    Adds columns/tables safely for sqlite. For new tables, db.create_all() handles them.
-    For new columns in existing tables, we ALTER.
+    Adds new tables/columns without dropping data. Works against sqlite (local
+    dev) and Postgres (Render) since it goes through SQLAlchemy's engine
+    instead of the sqlite3 module directly.
     """
-    uri = app.config["SQLALCHEMY_DATABASE_URI"]
-    if not uri.startswith("sqlite:///"):
-        click.echo("Upgrader supports sqlite:/// only.")
-        return
-    f = uri.replace("sqlite:///", "")
+    db.create_all()  # picks up any brand-new tables
 
-    # ensure new tables exist
-    db.create_all()
-
-    con = sqlite3.connect(f); cur = con.cursor()
-    try:
-        # user table additions
-        if not _col_exists(f, "user", "phone"):
-            cur.execute("ALTER TABLE user ADD COLUMN phone TEXT")
-            click.echo("Added user.phone")
-
-        # gig payment columns
-        if not _col_exists(f, "gig", "payment_status"):
-            cur.execute("ALTER TABLE gig ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'Unpaid'")
-            click.echo("Added gig.payment_status")
-        if not _col_exists(f, "gig", "fee_percent"):
-            cur.execute("ALTER TABLE gig ADD COLUMN fee_percent REAL NOT NULL DEFAULT 10.0")
-            click.echo("Added gig.fee_percent")
-
-        con.commit()
-        click.echo("Upgrade complete.")
-    finally:
-        con.close()
+    additions = [
+        ("user", "phone", "VARCHAR(40)"),
+        ("user", "stripe_account_id", "VARCHAR(255)"),
+        ("user", "stripe_charges_enabled", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("gig", "payment_status", "VARCHAR(32) NOT NULL DEFAULT 'Unpaid'"),
+        ("gig", "fee_percent", "REAL NOT NULL DEFAULT 10.0"),
+        ("gig", "stripe_checkout_session_id", "VARCHAR(255)"),
+        ("gig", "stripe_payment_intent_id", "VARCHAR(255)"),
+    ]
+    engine = db.engine
+    with engine.begin() as conn:
+        for table, col, coltype in additions:
+            if not _col_exists(engine, table, col):
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {coltype}"))
+                click.echo(f"Added {table}.{col}")
+    click.echo("Upgrade complete.")
 
 # ---------------- Helpers ----------------
 def role_required(*roles):
@@ -195,6 +219,7 @@ def can_view_gig(gig: Gig) -> bool:
 
 # ---------------- Auth ----------------
 @app.route("/signup", methods=["GET", "POST"])
+@limiter.limit("20 per hour")
 def signup():
     if request.method == "POST":
         email = (request.form.get("email") or "").strip().lower()
@@ -226,6 +251,7 @@ def signup():
     return render_template("signup.html")
 
 @app.route("/login", methods=["GET", "POST"])
+@limiter.limit("10 per minute")
 def login():
     if request.method == "POST":
         email = (request.form.get("email") or "").strip().lower()
@@ -248,6 +274,14 @@ def logout():
 @app.get("/")
 def home():
     return render_template("home.html")
+
+@app.get("/terms")
+def terms():
+    return render_template("terms.html")
+
+@app.get("/privacy")
+def privacy():
+    return render_template("privacy.html")
 
 @app.get("/account")
 @login_required
@@ -301,6 +335,49 @@ def set_role():
     db.session.commit()
     flash(f"Role updated to {role}", "success")
     return redirect(url_for("dashboard"))
+
+# ---------------- Stripe Connect (contractor payouts) ----------------
+@app.get("/connect/onboard")
+@login_required
+@role_required("Contractor")
+def connect_onboard():
+    if not stripe.api_key:
+        flash("Payments aren't configured on this server yet.", "error")
+        return redirect(url_for("account"))
+
+    if not current_user.stripe_account_id:
+        account_obj = stripe.Account.create(
+            type="express",
+            email=current_user.email,
+            capabilities={
+                "card_payments": {"requested": True},
+                "transfers": {"requested": True},
+            },
+        )
+        current_user.stripe_account_id = account_obj.id
+        db.session.commit()
+
+    link = stripe.AccountLink.create(
+        account=current_user.stripe_account_id,
+        refresh_url=absolute_url(url_for("connect_onboard")),
+        return_url=absolute_url(url_for("connect_return")),
+        type="account_onboarding",
+    )
+    return redirect(link.url, code=303)
+
+@app.get("/connect/return")
+@login_required
+@role_required("Contractor")
+def connect_return():
+    if current_user.stripe_account_id:
+        account_obj = stripe.Account.retrieve(current_user.stripe_account_id)
+        current_user.stripe_charges_enabled = bool(account_obj.charges_enabled)
+        db.session.commit()
+        if current_user.stripe_charges_enabled:
+            flash("Stripe is connected — you can now get paid directly for accepted jobs.", "success")
+        else:
+            flash("Almost done — Stripe still needs a few more onboarding details from you.", "error")
+    return redirect(url_for("account"))
 
 # ---------------- Gigs ----------------
 @app.get("/gigs")
@@ -388,13 +465,22 @@ def jobs_detail(gig_id):
     accepted = accepted_bid_for_gig(gig_id)
     msgs = Message.query.filter_by(gig_id=gig_id).order_by(Message.created_at.asc()).limit(300).all()
 
-    # compute contractor rating if accepted bid exists
+    # compute contractor rating + payout readiness if accepted bid exists
     contractor_rating = None
-    contractor_id = accepted.contractor_id if accepted else None
-    if contractor_id:
-        agg = db.session.query(db.func.avg(Review.stars), db.func.count(Review.id)).filter(Review.contractor_id == contractor_id).first()
+    contractor_stripe_ready = False
+    if accepted:
+        agg = db.session.query(db.func.avg(Review.stars), db.func.count(Review.id)).filter(Review.contractor_id == accepted.contractor_id).first()
         avg, cnt = agg[0], agg[1]
         contractor_rating = {"avg": float(avg) if avg else None, "count": int(cnt)}
+
+        contractor = User.query.get(accepted.contractor_id)
+        contractor_stripe_ready = bool(contractor and contractor.stripe_account_id and contractor.stripe_charges_enabled)
+
+    paid = request.args.get("paid")
+    if paid == "1" and g.payment_status != "Paid":
+        flash("Payment received — confirming with Stripe, this page will update shortly.", "success")
+    elif paid == "0":
+        flash("Payment was cancelled.", "error")
 
     return render_template(
         "job_detail.html",
@@ -404,8 +490,7 @@ def jobs_detail(gig_id):
         accepted=accepted,
         messages=msgs,
         contractor_rating=contractor_rating,
-        paypal_url=app.config["PAYPAL_CHECKOUT_URL"],
-        stripe_url=app.config["STRIPE_CHECKOUT_URL"],
+        contractor_stripe_ready=contractor_stripe_ready,
     )
 
 # ---------------- Photos (additional uploads after posting) ----------------
@@ -478,7 +563,7 @@ def bids_accept(bid_id):
 
     bid.accepted = True
     gig.status = "In-Progress"
-    gig.payment_status = "Pending"  # payment placeholder state
+    gig.payment_status = "Pending"
 
     for other in Bid.query.filter(Bid.gig_id == gig.id, Bid.id != bid.id).all():
         other.accepted = False
@@ -498,6 +583,81 @@ def complete_gig(gig_id):
     db.session.commit()
     flash("Marked as Completed.", "success")
     return redirect(url_for("jobs_detail", gig_id=gig.id))
+
+# ---------------- Payments (Stripe Checkout + Connect) ----------------
+@app.post("/jobs/<int:gig_id>/checkout")
+@login_required
+def create_checkout(gig_id):
+    gig = Gig.query.get_or_404(gig_id)
+    if current_user.role != "Admin" and gig.customer_id != current_user.id:
+        abort(403)
+
+    bid = accepted_bid_for_gig(gig.id)
+    if not bid:
+        flash("No accepted bid to pay for.", "error")
+        return redirect(url_for("jobs_detail", gig_id=gig.id))
+
+    if gig.payment_status == "Paid":
+        flash("This job is already paid.", "error")
+        return redirect(url_for("jobs_detail", gig_id=gig.id))
+
+    contractor = User.query.get(bid.contractor_id)
+    if not contractor or not contractor.stripe_account_id or not contractor.stripe_charges_enabled:
+        flash("The contractor hasn't finished payment setup yet — ask them to connect Stripe in their account.", "error")
+        return redirect(url_for("jobs_detail", gig_id=gig.id))
+
+    if not stripe.api_key:
+        flash("Payments aren't configured on this server yet.", "error")
+        return redirect(url_for("jobs_detail", gig_id=gig.id))
+
+    total_cents = round(bid.bid_amount * (1 + gig.fee_percent / 100.0) * 100)
+    fee_cents = round(bid.bid_amount * (gig.fee_percent / 100.0) * 100)
+
+    session = stripe.checkout.Session.create(
+        mode="payment",
+        payment_method_types=["card"],
+        line_items=[{
+            "price_data": {
+                "currency": "usd",
+                "product_data": {"name": f"TreeGigs job #{gig.id}: {gig.title}"},
+                "unit_amount": total_cents,
+            },
+            "quantity": 1,
+        }],
+        payment_intent_data={
+            "application_fee_amount": fee_cents,
+            "transfer_data": {"destination": contractor.stripe_account_id},
+        },
+        client_reference_id=str(gig.id),
+        metadata={"gig_id": str(gig.id)},
+        success_url=absolute_url(url_for("jobs_detail", gig_id=gig.id)) + "?paid=1",
+        cancel_url=absolute_url(url_for("jobs_detail", gig_id=gig.id)) + "?paid=0",
+    )
+    gig.stripe_checkout_session_id = session.id
+    db.session.commit()
+    return redirect(session.url, code=303)
+
+@app.post("/webhooks/stripe")
+@csrf.exempt
+def stripe_webhook():
+    payload = request.data
+    sig_header = request.headers.get("Stripe-Signature", "")
+    try:
+        event = stripe.Webhook.construct_event(payload, sig_header, app.config["STRIPE_WEBHOOK_SECRET"])
+    except Exception:
+        abort(400)
+
+    if event["type"] == "checkout.session.completed":
+        session_obj = event["data"]["object"]
+        gig_id = session_obj.get("client_reference_id") or (session_obj.get("metadata") or {}).get("gig_id")
+        if gig_id:
+            gig = Gig.query.get(int(gig_id))
+            if gig:
+                gig.payment_status = "Paid"
+                gig.stripe_payment_intent_id = session_obj.get("payment_intent")
+                db.session.commit()
+
+    return jsonify(received=True), 200
 
 # ---------------- Messaging ----------------
 @app.post("/jobs/<int:gig_id>/message")
