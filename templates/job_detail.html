@@ -3,7 +3,7 @@
 <div class="hero" style="margin-top:0">
   <div class="kicker">Gig #{{ gig.id }}</div>
   <h2>{{ gig.title }}</h2>
-  <p>{{ gig.service_type }} • {{ gig.address }}</p>
+  <p>{{ gig.service_type }} • {% if current_user.is_authenticated %}{{ gig.address }}{% else %}<a href="/login">Log in to see the address</a>{% endif %}</p>
   <p>
     {% if gig.status == "Open" %}<span class="chip open">Open</span>{% endif %}
     {% if gig.status == "In-Progress" %}<span class="chip progress">In-Progress</span>{% endif %}
@@ -21,8 +21,8 @@
     {% if photos %}
       <div style="display:flex; flex-wrap:wrap; gap:10px">
         {% for p in photos %}
-          <a href="/static/uploads/{{ p.filename }}" target="_blank">
-            <img src="/static/uploads/{{ p.filename }}" style="width:110px;height:110px;object-fit:cover;border-radius:14px;border:1px solid rgba(255,255,255,.08)">
+          <a href="{{ url_for('uploaded_file', filename=p.filename) }}" target="_blank">
+            <img src="{{ url_for('uploaded_file', filename=p.filename) }}" loading="lazy" alt="Gig photo" style="width:110px;height:110px;object-fit:cover;border-radius:14px;border:1px solid rgba(255,255,255,.08)">
           </a>
         {% endfor %}
       </div>
@@ -114,7 +114,7 @@
     <div class="kicker">Messages</div>
     <h3>Gig chat</h3>
 
-    {% if current_user.is_authenticated %}
+    {% if can_chat %}
       <div style="max-height:320px; overflow:auto; border:1px solid rgba(255,255,255,.08); border-radius:16px; padding:10px; background: rgba(0,0,0,.18)">
         {% for m in messages %}
           <div style="margin:8px 0">
@@ -137,6 +137,8 @@
         <textarea name="body" rows="3" placeholder="Ask questions, confirm details, schedule time…" required></textarea>
         <button class="btn primary">Send</button>
       </form>
+    {% elif current_user.is_authenticated %}
+      <div class="empty">Chat opens once you place a bid on this gig.</div>
     {% else %}
       <div class="empty">Log in to message.</div>
     {% endif %}

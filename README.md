@@ -76,17 +76,28 @@ Watch the `stripe listen` terminal — you should see `checkout.session.complete
 
 ## Deploying to Render
 
-`render.yaml` is already wired for Render's Blueprint deploys. After the first deploy, go to the service's **Environment** tab and fill in the values `render.yaml` leaves blank (`sync: false`):
+`render.yaml` is a Render Blueprint. In the Render dashboard choose **New → Blueprint**, pick this repo, and Render creates:
 
-- `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` — your **live** keys once you're ready to take real payments (use test keys first).
-- `STRIPE_WEBHOOK_SECRET` — create a webhook endpoint in the Stripe dashboard (https://dashboard.stripe.com/webhooks) pointing at `https://<your-render-url>/webhooks/stripe`, subscribed to at least `checkout.session.completed`. Stripe gives you the signing secret when you create it.
-- `APP_BASE_URL` — your Render URL, e.g. `https://treegigs-web.onrender.com` (no trailing slash).
+- **treegigs-web** (Python, `starter` plan) running gunicorn, with a health check at `/healthz`.
+- **treegigs-db** (Postgres, `0.1c-256mb` plan).
+- A **1 GB persistent disk** at `/var/data`, where gig photos are stored (`UPLOAD_DIR=/var/data/uploads`). Without it, every deploy would delete every uploaded photo.
 
-After the first deploy (or any deploy that changes the database models), run the upgrade command from the Render shell:
+Database tables/columns are created automatically before each deploy goes live (`preDeployCommand: flask --app app upgrade-db`), so you no longer need to run it by hand.
+
+After the first deploy, open the service's **Environment** tab and fill in the values `render.yaml` leaves blank (`sync: false`):
+
+- `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY`: your **live** keys once you're ready to take real payments (use test keys first).
+- `STRIPE_WEBHOOK_SECRET`: in https://dashboard.stripe.com/webhooks add an endpoint for **Events on your account** pointing at `https://<your-render-url>/webhooks/stripe`, subscribed to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Paste its signing secret here.
+- `STRIPE_CONNECT_WEBHOOK_SECRET` (recommended): add a second endpoint with the same URL for **Events on Connected accounts**, subscribed to `account.updated`. This keeps a contractor's "Stripe connected" status correct even if they finish onboarding later from Stripe's emails.
+- `APP_BASE_URL`: your public URL, e.g. `https://treegigs-web.onrender.com` (no trailing slash).
+
+Create your admin account from the service's **Shell** tab:
 
 ```bash
-flask upgrade-db
+flask --app app create-admin you@example.com
 ```
+
+The app refuses to start on Render without `SECRET_KEY` (Render generates one for you from `render.yaml`).
 
 ### Note on rate limiting at scale
 Flask-Limiter is currently using in-memory storage, which only works correctly with a single server instance (fine for Render's `starter` plan). If you scale to multiple instances later, point it at Redis instead (`Limiter(..., storage_uri="redis://...")`).

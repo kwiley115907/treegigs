@@ -23,7 +23,7 @@
   {% for g in gigs %}
   <tr>
     <td>{{ g.id }}</td>
-    <td><strong>{{ g.title }}</strong><br><span style="color:var(--muted)">{{ g.address }}</span></td>
+    <td><strong>{{ g.title }}</strong>{% if current_user.is_authenticated %}<br><span style="color:var(--muted)">{{ g.address }}</span>{% endif %}</td>
     <td>{{ g.service_type }}</td>
     <td>
       {% if g.status == "Open" %}<span class="chip open">Open</span>{% endif %}

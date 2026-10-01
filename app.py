@@ -1,13 +1,14 @@
-import os, csv, io
+import os, csv, io, math
 from datetime import datetime, timedelta
 
 from dotenv import load_dotenv
 load_dotenv()
 
 from werkzeug.utils import secure_filename
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    flash, abort, make_response, jsonify
+    flash, abort, make_response, jsonify, send_from_directory
 )
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import (
@@ -25,8 +26,14 @@ import stripe
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 DB_PATH = os.path.join(BASE_DIR, "treegigs.db")
-UPLOAD_DIR = os.path.join(BASE_DIR, "static", "uploads")
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+# On Render, point UPLOAD_DIR at the persistent disk (see render.yaml) — the
+# app's own filesystem is wiped on every deploy, which would delete gig photos.
+UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(BASE_DIR, "static", "uploads"))
+try:
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+except OSError:
+    # The pre-deploy step runs without the disk mounted; uploads aren't needed there.
+    pass
 
 ALLOWED_EXT = {"png", "jpg", "jpeg", "webp"}
 
@@ -36,10 +43,26 @@ def allowed_file(filename: str) -> bool:
     ext = filename.rsplit(".", 1)[1].lower().strip()
     return ext in ALLOWED_EXT
 
+def database_url() -> str:
+    url = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH}")
+    # Render/Heroku hand out postgres:// URLs; SQLAlchemy needs an explicit driver.
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+IS_PRODUCTION = bool(os.getenv("RENDER")) or os.getenv("FLASK_ENV") == "production"
+
 app = Flask(__name__)
+# Render terminates HTTPS at its proxy; trust its X-Forwarded-* headers so
+# request.scheme/host and client IPs (used by rate limiting) are correct.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "change-this-in-prod")
-app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH}")
+app.config["SQLALCHEMY_DATABASE_URI"] = database_url()
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB per request (several phone photos)
 
 # Cookie hardening. Keep SESSION_COOKIE_SECURE off only for local plain-HTTP dev.
 app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -49,6 +72,8 @@ app.config["REMEMBER_COOKIE_HTTPONLY"] = True
 app.config["REMEMBER_COOKIE_SECURE"] = app.config["SESSION_COOKIE_SECURE"]
 
 if app.config["SECRET_KEY"] == "change-this-in-prod":
+    if IS_PRODUCTION:
+        raise RuntimeError("SECRET_KEY must be set in production.")
     app.logger.warning(
         "SECRET_KEY is not set — using an insecure default. "
         "Set the SECRET_KEY environment variable before deploying."
@@ -58,6 +83,7 @@ if app.config["SECRET_KEY"] == "change-this-in-prod":
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 app.config["STRIPE_PUBLISHABLE_KEY"] = os.getenv("STRIPE_PUBLISHABLE_KEY", "")
 app.config["STRIPE_WEBHOOK_SECRET"] = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+app.config["STRIPE_CONNECT_WEBHOOK_SECRET"] = os.getenv("STRIPE_CONNECT_WEBHOOK_SECRET", "")
 # Public base URL Stripe redirects back to, e.g. https://treegigs.onrender.com (no trailing slash).
 # Falls back to the incoming request's host if unset (fine for local dev).
 app.config["APP_BASE_URL"] = os.getenv("APP_BASE_URL", "")
@@ -67,11 +93,72 @@ login_manager = LoginManager(app)
 login_manager.login_view = "login"
 
 csrf = CSRFProtect(app)
-limiter = Limiter(get_remote_address, app=app, default_limits=["200 per day", "50 per hour"])
+# No global default limit: "50 per hour" for every route locked normal users out
+# after ~50 page views and could throttle Stripe's webhook deliveries.
+# Sensitive routes carry their own limits below.
+limiter = Limiter(get_remote_address, app=app, storage_uri=os.getenv("RATELIMIT_STORAGE_URI", "memory://"))
 
 def absolute_url(path: str) -> str:
     base = app.config["APP_BASE_URL"].rstrip("/") if app.config["APP_BASE_URL"] else request.host_url.rstrip("/")
     return f"{base}{path}"
+
+def parse_money(raw, min_value=None, max_value=1_000_000):
+    """Parse a dollar amount from a form field; None if missing/invalid/out of range."""
+    try:
+        value = round(float(raw), 2)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value > max_value:
+        return None
+    if min_value is not None and value < min_value:
+        return None
+    return value
+
+def parse_coord(raw, limit):
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or abs(value) > limit:
+        return None
+    return value
+
+def save_photos(gig, files) -> int:
+    added = 0
+    for f in files:
+        if not f or not f.filename or not allowed_file(f.filename):
+            continue
+        safe = secure_filename(f.filename)
+        stamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
+        stored = f"gig{gig.id}_{stamp}_{safe}"
+        f.save(os.path.join(UPLOAD_DIR, stored))
+        db.session.add(GigPhoto(gig_id=gig.id, filename=stored))
+        added += 1
+    return added
+
+@app.after_request
+def security_headers(resp):
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if app.config["SESSION_COOKIE_SECURE"]:
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return resp
+
+@app.context_processor
+def inject_now():
+    return {"current_year": datetime.utcnow().year}
+
+@app.errorhandler(stripe.StripeError)
+def stripe_error(e):
+    app.logger.exception("Stripe API error: %s", e)
+    flash("Our payment provider returned an error — please try again in a minute.", "error")
+    return redirect(request.referrer or url_for("dashboard"))
+
+@app.errorhandler(413)
+def too_large(_e):
+    flash("Upload too large — keep photos under 25 MB total per upload.", "error")
+    return redirect(request.referrer or url_for("home"))
 
 # ---------------- Models ----------------
 class User(db.Model, UserMixin):
@@ -160,8 +247,10 @@ def init_db():
     db.create_all()
     click.echo("Database initialized.")
 
-def _col_exists(engine, table, col):
-    return col in [c["name"] for c in inspect(engine).get_columns(table)]
+def _col_exists(conn, table, col):
+    # Inspect through the same connection: a second connection would block on the
+    # lock our own ALTER TABLE holds (deadlocks on Postgres).
+    return col in [c["name"] for c in inspect(conn).get_columns(table)]
 
 @app.cli.command("upgrade-db")
 @with_appcontext
@@ -183,12 +272,31 @@ def upgrade_db():
         ("gig", "stripe_payment_intent_id", "VARCHAR(255)"),
     ]
     engine = db.engine
+    quote = engine.dialect.identifier_preparer.quote  # "user" is a reserved word in Postgres
     with engine.begin() as conn:
         for table, col, coltype in additions:
-            if not _col_exists(engine, table, col):
-                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {coltype}"))
+            if not _col_exists(conn, table, col):
+                conn.execute(text(f"ALTER TABLE {quote(table)} ADD COLUMN {quote(col)} {coltype}"))
                 click.echo(f"Added {table}.{col}")
     click.echo("Upgrade complete.")
+
+@app.cli.command("create-admin")
+@click.argument("email")
+@click.password_option()
+@with_appcontext
+def create_admin(email, password):
+    """Create an Admin user, or promote an existing one: flask create-admin you@example.com"""
+    email = email.strip().lower()
+    u = User.query.filter_by(email=email).first()
+    if u:
+        u.role = "Admin"
+        click.echo(f"Promoted {email} to Admin (password unchanged).")
+    else:
+        u = User(email=email, role="Admin", display_name="Admin")
+        u.set_password(password)
+        db.session.add(u)
+        click.echo(f"Created Admin {email}.")
+    db.session.commit()
 
 # ---------------- Helpers ----------------
 def role_required(*roles):
@@ -232,6 +340,9 @@ def signup():
         if not email or not password:
             flash("Email and password are required", "error")
             return redirect(url_for("signup"))
+        if len(password) < 8:
+            flash("Password must be at least 8 characters.", "error")
+            return redirect(url_for("signup"))
         if User.query.filter_by(email=email).first():
             flash("Email already registered", "error")
             return redirect(url_for("signup"))
@@ -274,6 +385,15 @@ def logout():
 @app.get("/")
 def home():
     return render_template("home.html")
+
+@app.get("/healthz")
+def healthz():
+    db.session.execute(text("SELECT 1"))
+    return jsonify(ok=True)
+
+@app.get("/uploads/<path:filename>")
+def uploaded_file(filename):
+    return send_from_directory(UPLOAD_DIR, filename, max_age=7 * 24 * 3600)
 
 @app.get("/terms")
 def terms():
@@ -396,8 +516,13 @@ def gigs_map():
     if status:
         q = q.filter(Gig.status == status)
     gigs = q.order_by(Gig.created_at.desc()).limit(500).all()
-    # only show gigs with lat/lng on map markers
-    gigs_markers = [g for g in gigs if g.gps_lat is not None and g.gps_lng is not None]
+    # only show gigs with lat/lng on map markers. Coordinates are rounded to
+    # ~1 km so the public map doesn't pinpoint a customer's house.
+    gigs_markers = [
+        {"id": g.id, "title": g.title, "service_type": g.service_type,
+         "gps_lat": round(g.gps_lat, 2), "gps_lng": round(g.gps_lng, 2)}
+        for g in gigs if g.gps_lat is not None and g.gps_lng is not None
+    ]
     return render_template("gigs_map.html", gigs=gigs_markers, status=status or "")
 
 @app.route("/gigs/new", methods=["GET", "POST"])
@@ -428,28 +553,17 @@ def gigs_new():
             description=description,
             service_type=service_type,
             address=address,
-            price_estimate=float(price_estimate) if price_estimate else None,
+            price_estimate=parse_money(price_estimate, min_value=0) if price_estimate else None,
             date_requested=date_requested,
             customer_id=current_user.id,
             status="Open",
-            gps_lat=float(lat) if lat else None,
-            gps_lng=float(lng) if lng else None,
+            gps_lat=parse_coord(lat, 90),
+            gps_lng=parse_coord(lng, 180),
         )
         db.session.add(gig)
         db.session.commit()
 
-        # handle photos (multiple)
-        files = request.files.getlist("photos")
-        for f in files:
-            if not f or not f.filename:
-                continue
-            if not allowed_file(f.filename):
-                continue
-            safe = secure_filename(f.filename)
-            stamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
-            stored = f"gig{gig.id}_{stamp}_{safe}"
-            f.save(os.path.join(UPLOAD_DIR, stored))
-            db.session.add(GigPhoto(gig_id=gig.id, filename=stored))
+        save_photos(gig, request.files.getlist("photos"))
         db.session.commit()
 
         flash("Gig posted.", "success")
@@ -491,6 +605,8 @@ def jobs_detail(gig_id):
         messages=msgs,
         contractor_rating=contractor_rating,
         contractor_stripe_ready=contractor_stripe_ready,
+        # Chat is private to the customer, contractors who bid, and admins.
+        can_chat=can_view_gig(g),
     )
 
 # ---------------- Photos (additional uploads after posting) ----------------
@@ -501,19 +617,7 @@ def add_photos(gig_id):
     if current_user.role != "Admin" and gig.customer_id != current_user.id:
         abort(403)
 
-    files = request.files.getlist("photos")
-    added = 0
-    for f in files:
-        if not f or not f.filename:
-            continue
-        if not allowed_file(f.filename):
-            continue
-        safe = secure_filename(f.filename)
-        stamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
-        stored = f"gig{gig.id}_{stamp}_{safe}"
-        f.save(os.path.join(UPLOAD_DIR, stored))
-        db.session.add(GigPhoto(gig_id=gig.id, filename=stored))
-        added += 1
+    added = save_photos(gig, request.files.getlist("photos"))
     db.session.commit()
     flash(f"Added {added} photo(s).", "success")
     return redirect(url_for("jobs_detail", gig_id=gig.id))
@@ -531,12 +635,15 @@ def bids_new():
     if gig.status != "Open":
         flash("This gig is no longer open for bids.", "error")
         return redirect(url_for("jobs_detail", gig_id=gig.id))
+    if gig.customer_id == current_user.id:
+        flash("You can't bid on your own gig.", "error")
+        return redirect(url_for("jobs_detail", gig_id=gig.id))
 
     if request.method == "POST":
-        try:
-            bid_amount = float(request.form.get("bid_amount"))
-        except Exception:
-            flash("Invalid bid amount", "error")
+        # Stripe's minimum charge is $0.50, so anything under $1 can't be paid.
+        bid_amount = parse_money(request.form.get("bid_amount"), min_value=1)
+        if bid_amount is None:
+            flash("Enter a bid between $1 and $1,000,000.", "error")
             return redirect(url_for("bids_new", gig_id=gig.id))
 
         message = request.form.get("message", "")
@@ -560,6 +667,9 @@ def bids_accept(bid_id):
     gig = Gig.query.get_or_404(bid.gig_id)
     if current_user.role != "Admin" and gig.customer_id != current_user.id:
         abort(403)
+    if gig.status != "Open":
+        flash("A bid has already been accepted for this gig.", "error")
+        return redirect(url_for("jobs_detail", gig_id=gig.id))
 
     bid.accepted = True
     gig.status = "In-Progress"
@@ -578,6 +688,9 @@ def complete_gig(gig_id):
     gig = Gig.query.get_or_404(gig_id)
     if current_user.role != "Admin" and gig.customer_id != current_user.id:
         abort(403)
+    if gig.status != "In-Progress":
+        flash("Only in-progress jobs can be marked completed.", "error")
+        return redirect(url_for("jobs_detail", gig_id=gig.id))
     gig.status = "Completed"
     gig.completed_at = datetime.utcnow()
     db.session.commit()
@@ -587,6 +700,7 @@ def complete_gig(gig_id):
 # ---------------- Payments (Stripe Checkout + Connect) ----------------
 @app.post("/jobs/<int:gig_id>/checkout")
 @login_required
+@limiter.limit("10 per minute")
 def create_checkout(gig_id):
     gig = Gig.query.get_or_404(gig_id)
     if current_user.role != "Admin" and gig.customer_id != current_user.id:
@@ -642,26 +756,45 @@ def create_checkout(gig_id):
 def stripe_webhook():
     payload = request.data
     sig_header = request.headers.get("Stripe-Signature", "")
-    try:
-        event = stripe.Webhook.construct_event(payload, sig_header, app.config["STRIPE_WEBHOOK_SECRET"])
-    except Exception:
+    # Stripe signs "your account" and "connected accounts" endpoints with
+    # different secrets; accept either.
+    event = None
+    for secret in (app.config["STRIPE_WEBHOOK_SECRET"], app.config["STRIPE_CONNECT_WEBHOOK_SECRET"]):
+        if not secret:
+            continue
+        try:
+            event = stripe.Webhook.construct_event(payload, sig_header, secret)
+            break
+        except Exception:
+            continue
+    if event is None:
         abort(400)
 
-    if event["type"] == "checkout.session.completed":
+    if event["type"] in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         session_obj = event["data"]["object"]
         gig_id = session_obj.get("client_reference_id") or (session_obj.get("metadata") or {}).get("gig_id")
-        if gig_id:
+        # "completed" can fire before delayed payment methods actually settle.
+        if gig_id and session_obj.get("payment_status") == "paid":
             gig = Gig.query.get(int(gig_id))
             if gig:
                 gig.payment_status = "Paid"
                 gig.stripe_payment_intent_id = session_obj.get("payment_intent")
                 db.session.commit()
 
+    elif event["type"] == "account.updated":
+        # Contractor finished (or lost) Stripe onboarding outside our return URL.
+        account_obj = event["data"]["object"]
+        u = User.query.filter_by(stripe_account_id=account_obj.get("id")).first()
+        if u:
+            u.stripe_charges_enabled = bool(account_obj.get("charges_enabled"))
+            db.session.commit()
+
     return jsonify(received=True), 200
 
 # ---------------- Messaging ----------------
 @app.post("/jobs/<int:gig_id>/message")
 @login_required
+@limiter.limit("30 per minute")
 def send_message(gig_id):
     gig = Gig.query.get_or_404(gig_id)
     if not can_view_gig(gig):
@@ -737,7 +870,7 @@ def leave_review(gig_id):
 @login_required
 def dashboard():
     if current_user.role == "Contractor":
-        sub = db.session.query(Bid.gig_id).filter(Bid.contractor_id == current_user.id).subquery()
+        sub = db.session.query(Bid.gig_id).filter(Bid.contractor_id == current_user.id)
         gigs_to_quote = (Gig.query.filter(Gig.status == "Open").filter(~Gig.id.in_(sub))
                          .order_by(Gig.date_requested.asc()).limit(50).all())
         my_bids = (Bid.query.filter(Bid.contractor_id == current_user.id)
