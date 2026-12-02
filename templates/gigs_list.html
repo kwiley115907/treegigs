@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block title %}Available tree gigs — Tree Gigs{% endblock %}
 {% block content %}
 <div class="hero" style="margin-top:0">
   <div class="kicker">Browse</div>
@@ -6,35 +7,31 @@
   <p>Use list or map. Open gigs accept bids.</p>
 
   <div class="actions" style="justify-content:flex-start">
-    <a class="btn small ghost" href="/gigs">All</a>
-    <a class="btn small ghost" href="/gigs?status=Open">Open</a>
-    <a class="btn small ghost" href="/gigs?status=In-Progress">In-Progress</a>
-    <a class="btn small ghost" href="/gigs?status=Completed">Completed</a>
-    <a class="btn small outline" href="/gigs/map">🗺️ Map view</a>
+    {% for key, label in [('Open','Open'), ('In-Progress','In-Progress'), ('Completed','Completed'), ('all','All')] %}
+      <a class="btn small {{ 'outline' if status == key else 'ghost' }}" href="{{ url_for('gigs_list', status=key) }}">{{ label }}</a>
+    {% endfor %}
+    <a class="btn small ghost" href="{{ url_for('gigs_map') }}">🗺️ Map view</a>
     {% if current_user.is_authenticated and current_user.role in ["Customer","Admin"] %}
-      <a class="btn small primary" href="/gigs/new">➕ Post New Gig</a>
+      <a class="btn small primary" href="{{ url_for('gigs_new') }}">➕ Post New Gig</a>
     {% endif %}
   </div>
 </div>
 
 {% if gigs %}
+<div class="table-wrap">
 <table class="tbl" style="margin-top:12px">
-  <tr><th>#</th><th>Title</th><th>Service</th><th>Status</th><th>Date</th><th></th></tr>
+  <tr><th>Title</th><th>Service</th><th>Status</th><th>Date</th><th></th></tr>
   {% for g in gigs %}
   <tr>
-    <td>{{ g.id }}</td>
-    <td><strong>{{ g.title }}</strong><br><span style="color:var(--muted)">{{ g.address }}</span></td>
+    <td><strong>{{ g.title }}</strong><br><span class="muted">{{ g.address if can_see_private(g) else (g.city or 'Location on request') }}</span></td>
     <td>{{ g.service_type }}</td>
-    <td>
-      {% if g.status == "Open" %}<span class="chip open">Open</span>{% endif %}
-      {% if g.status == "In-Progress" %}<span class="chip progress">In-Progress</span>{% endif %}
-      {% if g.status == "Completed" %}<span class="chip done">Completed</span>{% endif %}
-    </td>
+    <td>{% include "_status_chip.html" %}</td>
     <td>{{ g.date_requested }}</td>
-    <td><a class="btn small outline" href="/jobs/{{ g.id }}">Details</a></td>
+    <td><a class="btn small outline" href="{{ url_for('jobs_detail', gig_id=g.id) }}">Details</a></td>
   </tr>
   {% endfor %}
 </table>
+</div>
 {% else %}
   <div class="empty" style="margin-top:12px">No gigs found for this filter.</div>
 {% endif %}

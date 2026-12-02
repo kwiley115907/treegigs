@@ -1,12 +1,19 @@
 {% extends "base.html" %}
+{% block title %}Bid on {{ gig.title }} — Tree Gigs{% endblock %}
 {% block content %}
-<h2>Bid on: #{{ gig.id }} — {{ gig.title }}</h2>
-<form method="post" class="form">
+<div class="hero" style="margin-top:0">
+  <div class="kicker">Bid on gig #{{ gig.id }}</div>
+  <h2>{{ gig.title }}</h2>
+  <p>{{ gig.service_type }} • {{ gig.address }}{% if gig.city %}, {{ gig.city }}{% endif %} • {{ gig.date_requested.strftime('%b %d, %Y') }}</p>
+</div>
+<form method="post" class="form" style="margin-top:12px">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="gig_id" value="{{ gig.id }}">
-  <label>Bid Amount</label>
-  <input name="bid_amount" type="number" step="0.01" required>
-  <label>Message</label>
-  <textarea name="message" rows="3" placeholder="Notes for the customer (optional)"></textarea>
-  <button class="btn">Submit Bid</button>
+  <label for="bid_amount">Your price (USD, total for the job)</label>
+  <input id="bid_amount" name="bid_amount" type="number" step="0.01" min="1" inputmode="decimal" required>
+  <label for="message">Message to the customer (optional)</label>
+  <textarea id="message" name="message" rows="3" maxlength="2000" placeholder="What's included (haul-away, stump grinding), when you can start, insurance…"></textarea>
+  <p class="muted">Only the customer sees your price. You can withdraw the bid while the gig is still open.</p>
+  <button class="btn primary">Submit Bid</button>
 </form>
 {% endblock %}

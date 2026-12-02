@@ -1,11 +1,15 @@
 {% extends "base.html" %}
+{% block title %}Log in — Tree Gigs{% endblock %}
 {% block content %}
-<h2>Login</h2>
-<form method="post" action="{{ url_for('login') }}" autocomplete="on" class="form">
-  <label>Email</label>
-  <input id="login_email" name="email" type="email" placeholder="Email" required autocomplete="username">
-  <label>Password</label>
+<h2>Log in</h2>
+<form method="post" action="{{ url_for('login', next=request.args.get('next')) }}" autocomplete="on" class="form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="login_email">Email</label>
+  <input id="login_email" name="email" type="email" value="{{ email }}" placeholder="Email" required autocomplete="username">
+  <label for="login_password">Password</label>
   <input id="login_password" name="password" type="password" placeholder="Password" required autocomplete="current-password">
-  <button type="submit" class="btn">Log In</button>
+  <label class="check"><input type="checkbox" name="remember" checked> Keep me logged in on this device</label>
+  <button type="submit" class="btn primary">Log In</button>
+  <p class="muted"><a href="{{ url_for('forgot_password') }}">Forgot your password?</a> · New here? <a href="{{ url_for('signup') }}">Create an account</a></p>
 </form>
 {% endblock %}

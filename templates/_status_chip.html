@@ -1,0 +1,4 @@
+{%- if g.status == "Open" %}<span class="chip open">Open</span>
+{%- elif g.status == "In-Progress" %}<span class="chip progress">In-Progress</span>
+{%- elif g.status == "Completed" %}<span class="chip done">Completed</span>
+{%- else %}<span class="chip cancelled">{{ g.status }}</span>{% endif -%}

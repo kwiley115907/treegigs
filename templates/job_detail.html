@@ -1,13 +1,16 @@
 {% extends "base.html" %}
+{% block title %}{{ gig.title }} — Tree Gigs{% endblock %}
+{% block description %}{{ gig.service_type }} in {{ gig.city or 'your area' }}: {{ gig.description[:150] }}{% endblock %}
 {% block content %}
+{% set owner = can_manage(gig) %}
+{% set private = can_see_private(gig) %}
+
 <div class="hero" style="margin-top:0">
   <div class="kicker">Gig #{{ gig.id }}</div>
   <h2>{{ gig.title }}</h2>
-  <p>{{ gig.service_type }} • {{ gig.address }}</p>
-  <p>
-    {% if gig.status == "Open" %}<span class="chip open">Open</span>{% endif %}
-    {% if gig.status == "In-Progress" %}<span class="chip progress">In-Progress</span>{% endif %}
-    {% if gig.status == "Completed" %}<span class="chip done">Completed</span>{% endif %}
+  <p>{{ gig.service_type }} • {{ gig.city or 'Location on request' }} • Requested for {{ gig.date_requested.strftime('%b %d, %Y') }}</p>
+  <p style="margin-top:8px">{% with g = gig %}{% include "_status_chip.html" %}{% endwith %}
+    <span class="chip">{{ bid_count }} bid{{ '' if bid_count == 1 else 's' }}</span>
   </p>
 </div>
 
@@ -15,25 +18,50 @@
   <div class="card half">
     <div class="kicker">Details</div>
     <h3>Description</h3>
-    <p>{{ gig.description }}</p>
+    <p class="prewrap">{{ gig.description }}</p>
 
-    <h3 style="margin-top:12px">Photos</h3>
+    <h3 style="margin-top:14px">Location</h3>
+    {% if private %}
+      <p>{{ gig.address }}{% if gig.city %}, {{ gig.city }}{% endif %}</p>
+      {% if gig.gps_lat is not none %}
+        <p><a href="https://www.google.com/maps/dir/?api=1&destination={{ gig.gps_lat }},{{ gig.gps_lng }}" target="_blank" rel="noopener">🧭 Directions</a></p>
+      {% endif %}
+    {% else %}
+      <p>{{ gig.city or 'Location on request' }}</p>
+      <p class="muted">Street address is visible to <a href="{{ url_for('signup') }}">contractors with an account</a>.</p>
+    {% endif %}
+
+    {% if gig.price_estimate %}
+      <h3 style="margin-top:14px">Customer budget</h3>
+      <p>${{ '{:,.2f}'.format(gig.price_estimate) }}</p>
+    {% endif %}
+
+    <h3 style="margin-top:14px">Photos</h3>
     {% if photos %}
-      <div style="display:flex; flex-wrap:wrap; gap:10px">
+      <div class="photo-grid">
         {% for p in photos %}
-          <a href="/static/uploads/{{ p.filename }}" target="_blank">
-            <img src="/static/uploads/{{ p.filename }}" style="width:110px;height:110px;object-fit:cover;border-radius:14px;border:1px solid rgba(255,255,255,.08)">
-          </a>
+          <div class="photo">
+            <a href="{{ url_for('uploaded_file', filename=p.filename) }}" target="_blank" rel="noopener">
+              <img src="{{ url_for('uploaded_file', filename=p.filename) }}" alt="Photo of the job" loading="lazy">
+            </a>
+            {% if owner %}
+              <form method="post" action="{{ url_for('delete_photo', gig_id=gig.id, photo_id=p.id) }}" data-confirm="Remove this photo?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="linklike small-text">Remove</button>
+              </form>
+            {% endif %}
+          </div>
         {% endfor %}
       </div>
     {% else %}
       <div class="empty">No photos uploaded.</div>
     {% endif %}
 
-    {% if current_user.is_authenticated and (current_user.role=='Admin' or current_user.id==gig.customer_id) %}
-      <form method="post" action="/jobs/{{ gig.id }}/photos" enctype="multipart/form-data" class="form" style="margin-top:12px">
-        <label>Add more photos</label>
-        <input name="photos" type="file" accept="image/*" multiple>
+    {% if owner and gig.status in ['Open', 'In-Progress'] %}
+      <form method="post" action="{{ url_for('add_photos', gig_id=gig.id) }}" enctype="multipart/form-data" class="form" style="margin-top:12px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="more_photos">Add more photos</label>
+        <input id="more_photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple>
         <button class="btn primary">Upload</button>
       </form>
     {% endif %}
@@ -41,125 +69,163 @@
 
   <div class="card half">
     <div class="kicker">Bids</div>
-    <h3>Contractor bids</h3>
+    <h3>{{ 'Contractor bids' if owner else 'Bids' }}</h3>
 
-    {% if current_user.is_authenticated and current_user.role == 'Contractor' and gig.status == 'Open' %}
-      <div class="actions" style="justify-content:flex-start">
-        <a class="btn primary" href="/bids/new?gig_id={{ gig.id }}">Place a Bid</a>
+    {% if current_user.is_authenticated and current_user.role == 'Contractor' and gig.status == 'Open' and not my_bid and gig.customer_id != current_user.id %}
+      <div class="actions" style="justify-content:flex-start;margin-top:0">
+        <a class="btn primary" href="{{ url_for('bids_new', gig_id=gig.id) }}">Place a Bid</a>
       </div>
+    {% elif not current_user.is_authenticated and gig.status == 'Open' %}
+      <p><a class="btn primary" href="{{ url_for('signup') }}">Sign up as a contractor to bid</a></p>
     {% endif %}
 
     {% if bids %}
+      <div class="table-wrap">
       <table class="tbl" style="margin-top:10px">
         <tr><th>Contractor</th><th>Bid</th><th>Status</th><th></th></tr>
         {% for b in bids %}
+        {% set r = ratings[b.contractor_id] %}
         <tr>
-          <td><a href="/contractors/{{ b.contractor_id }}">View profile</a></td>
-          <td><strong>${{ '%.2f'|format(b.bid_amount) }}</strong></td>
+          <td>
+            <a href="{{ url_for('contractor_profile', contractor_id=b.contractor_id) }}">{{ b.contractor.name }}</a><br>
+            <span class="muted small-text">{% if r.avg %}★ {{ '%.1f'|format(r.avg) }} ({{ r.count }}){% else %}No reviews yet{% endif %}</span>
+            {% if b.message %}<div class="muted small-text prewrap" style="margin-top:4px">“{{ b.message }}”</div>{% endif %}
+          </td>
+          <td><strong>${{ '{:,.2f}'.format(b.bid_amount) }}</strong></td>
           <td>{% if b.accepted %}<span class="chip progress">Accepted</span>{% else %}<span class="chip open">Pending</span>{% endif %}</td>
           <td>
-            {% if current_user.is_authenticated and (current_user.id == gig.customer_id) and gig.status == 'Open' and not b.accepted %}
-              <form method="post" action="/bids/{{ b.id }}/accept" style="display:inline">
+            {% if owner and gig.status == 'Open' %}
+              <form method="post" action="{{ url_for('bids_accept', bid_id=b.id) }}" class="inline-form" data-confirm="Accept {{ b.contractor.name }}'s bid of ${{ '{:,.2f}'.format(b.bid_amount) }}? Other bidders will be told you chose someone else.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn small primary">Accept</button>
+              </form>
+            {% endif %}
+            {% if owner %}
+              <a class="btn small ghost" href="{{ url_for('jobs_detail', gig_id=gig.id, thread=b.contractor_id) }}#messages">Message</a>
+            {% endif %}
+            {% if b.contractor_id == current_user.id and not b.accepted and gig.status == 'Open' %}
+              <form method="post" action="{{ url_for('bids_withdraw', bid_id=b.id) }}" class="inline-form" data-confirm="Withdraw your bid?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn small ghost">Withdraw</button>
               </form>
             {% endif %}
           </td>
         </tr>
         {% endfor %}
       </table>
+      </div>
+    {% elif owner %}
+      <div class="empty">No bids yet. Contractors see new gigs on their dashboard. You'll get an email when a bid comes in. Adding photos helps you get bids faster.</div>
+    {% elif bid_count %}
+      <div class="empty">{{ bid_count }} contractor{{ '' if bid_count == 1 else 's' }} already bid. Bid amounts are private to the customer.</div>
     {% else %}
-      <div class="empty">No bids yet.</div>
+      <div class="empty">No bids yet. Be the first!</div>
     {% endif %}
 
-    {% if accepted %}
+    {% if accepted and (owner or accepted.contractor_id == current_user.id) %}
       <div class="card" style="margin-top:12px">
-        <div class="kicker">Accepted bid</div>
-        <h3>Payment (placeholder)</h3>
+        <div class="kicker">Hired</div>
+        <h3>{{ accepted.contractor.name if owner else 'You won this job' }}</h3>
         <p>
-          Contractor: <a href="/contractors/{{ accepted.contractor_id }}">Profile</a><br>
-          Amount: <strong>${{ '%.2f'|format(accepted.bid_amount) }}</strong><br>
-          Fee ({{ gig.fee_percent|round(1) }}%): <strong>${{ '%.2f'|format(accepted.bid_amount * gig.fee_percent/100.0) }}</strong><br>
-          Total: <strong>${{ '%.2f'|format(accepted.bid_amount * (1 + gig.fee_percent/100.0)) }}</strong><br>
-          Status: <span class="chip progress">{{ gig.payment_status }}</span>
+          Agreed price: <strong>${{ '{:,.2f}'.format(accepted.bid_amount) }}</strong><br>
+          {% if owner and accepted_rating and accepted_rating.avg %}
+            Rating: ★ {{ '%.1f'|format(accepted_rating.avg) }}/5 ({{ accepted_rating.count }} reviews)<br>
+          {% endif %}
+          {% if owner and accepted.contractor.phone %}Phone: <a href="tel:{{ accepted.contractor.phone }}">{{ accepted.contractor.phone }}</a><br>{% endif %}
+          {% if not owner and gig.customer.phone %}Customer phone: <a href="tel:{{ gig.customer.phone }}">{{ gig.customer.phone }}</a><br>{% endif %}
         </p>
-        <div class="actions" style="justify-content:flex-start">
-          <a class="btn ghost" target="_blank" href="{{ paypal_url }}">Pay with PayPal</a>
-          <a class="btn outline" target="_blank" href="{{ stripe_url }}">Pay with Stripe</a>
-        </div>
-        {% if contractor_rating and contractor_rating.avg %}
-          <p style="color:var(--muted);margin-top:10px">
-            Contractor rating: <strong>{{ '%.1f'|format(contractor_rating.avg) }}/5</strong> ({{ contractor_rating.count }} reviews)
-          </p>
-        {% endif %}
+        <p class="muted" style="margin-top:8px">Payment is arranged directly between customer and contractor. Pay only when the work is done.</p>
       </div>
     {% endif %}
   </div>
 
-  <div class="card">
+  {% if thread_cid is not none %}
+  <div class="card" id="messages">
     <div class="kicker">Messages</div>
-    <h3>Gig chat</h3>
+    <h3>{% if owner %}Private chat{% else %}Private chat with the customer{% endif %}</h3>
 
-    {% if current_user.is_authenticated %}
-      <div style="max-height:320px; overflow:auto; border:1px solid rgba(255,255,255,.08); border-radius:16px; padding:10px; background: rgba(0,0,0,.18)">
-        {% for m in messages %}
-          <div style="margin:8px 0">
-            <div style="font-size:12px; color: var(--muted)">
-              {{ m.created_at.strftime("%Y-%m-%d %H:%M") }} • User #{{ m.sender_id }}
-            </div>
-            <div style="padding:10px 12px; border-radius:14px; background: rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.06)">
-              {{ m.body }}
-            </div>
-          </div>
+    {% if owner and threads|length > 1 %}
+      <div class="actions" style="justify-content:flex-start;margin-top:0">
+        {% for t in threads %}
+          <a class="btn small {{ 'outline' if t.id == thread_cid else 'ghost' }}" href="{{ url_for('jobs_detail', gig_id=gig.id, thread=t.id) }}#messages">{{ t.name }}</a>
         {% endfor %}
-        {% if not messages %}
-          <div class="empty">No messages yet.</div>
-        {% endif %}
       </div>
+    {% endif %}
 
-      <form method="post" action="/jobs/{{ gig.id }}/message" class="form" style="margin-top:12px">
-        <label>Send a message</label>
-        <textarea name="body" rows="3" placeholder="Ask questions, confirm details, schedule time…" required></textarea>
+    <div class="chat">
+      {% for m in messages %}
+        <div class="msg {{ 'mine' if m.sender_id == current_user.id }}">
+          <div class="meta">{{ m.created_at.strftime("%b %d, %H:%M") }} UTC • {{ m.sender.name }}</div>
+          <div class="bubble prewrap">{{ m.body }}</div>
+        </div>
+      {% else %}
+        <div class="empty">No messages yet.{% if not owner %} Ask a question before you bid, or confirm details after.{% endif %}</div>
+      {% endfor %}
+    </div>
+
+    {% if can_message %}
+      <form method="post" action="{{ url_for('send_message', gig_id=gig.id) }}" class="form" style="margin-top:12px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="contractor_id" value="{{ thread_cid }}">
+        <label for="body">Send a message</label>
+        <textarea id="body" name="body" rows="3" maxlength="4000" placeholder="Ask questions, confirm details, schedule time…" required></textarea>
         <button class="btn primary">Send</button>
       </form>
-    {% else %}
-      <div class="empty">Log in to message.</div>
     {% endif %}
   </div>
+  {% elif owner %}
+  <div class="card" id="messages">
+    <div class="kicker">Messages</div>
+    <h3>Private chat</h3>
+    <div class="empty">When a contractor bids or asks a question, your private conversation with them appears here.</div>
+  </div>
+  {% endif %}
 
-  {% if current_user.is_authenticated and current_user.id == gig.customer_id and gig.status == 'In-Progress' %}
-    <div class="card">
+  {% if owner and gig.status == 'In-Progress' %}
+    <div class="card half">
       <h3>Finish job</h3>
-      <form method="post" action="/jobs/{{ gig.id }}/complete">
+      <p class="muted">Once the work is done to your satisfaction, mark it completed and leave a review.</p>
+      <form method="post" action="{{ url_for('complete_gig', gig_id=gig.id) }}" style="margin-top:10px" data-confirm="Mark this job as completed?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn primary">Mark Completed</button>
       </form>
     </div>
   {% endif %}
 
-  {% if current_user.is_authenticated and current_user.id == gig.customer_id and gig.status == 'Completed' %}
+  {% if owner and gig.status in ['Open', 'In-Progress'] %}
+    <div class="card half">
+      <h3>Cancel gig</h3>
+      <p class="muted">No longer need this work? Cancelling removes it from the listings and notifies bidders.</p>
+      <form method="post" action="{{ url_for('cancel_gig', gig_id=gig.id) }}" style="margin-top:10px" data-confirm="Cancel this gig? This can't be undone.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn ghost">Cancel gig</button>
+      </form>
+    </div>
+  {% endif %}
+
+  {% if owner and gig.status == 'Completed' and accepted %}
     <div class="card">
       <div class="kicker">Review</div>
-      <h3>Rate the contractor</h3>
-      <form method="post" action="/jobs/{{ gig.id }}/review" class="form">
+      <h3>{{ 'Update your review' if review else 'Rate your contractor' }}</h3>
+      <form method="post" action="{{ url_for('leave_review', gig_id=gig.id) }}" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="row">
           <div>
-            <label>Stars (1–5)</label>
-            <select name="stars" required>
-              <option value="5">5 - Excellent</option>
-              <option value="4">4 - Good</option>
-              <option value="3">3 - Okay</option>
-              <option value="2">2 - Poor</option>
-              <option value="1">1 - Bad</option>
+            <label for="stars">Stars (1–5)</label>
+            <select id="stars" name="stars" required>
+              {% for n, label in [(5,'Excellent'),(4,'Good'),(3,'Okay'),(2,'Poor'),(1,'Bad')] %}
+                <option value="{{ n }}" {{ 'selected' if review and review.stars == n }}>{{ n }} - {{ label }}</option>
+              {% endfor %}
             </select>
           </div>
           <div>
-            <label>Comment (optional)</label>
-            <input name="comment" type="text" placeholder="Quick note…">
+            <label for="comment">Comment (optional)</label>
+            <input id="comment" name="comment" type="text" maxlength="2000" value="{{ review.comment if review and review.comment else '' }}" placeholder="Quick note…">
           </div>
         </div>
         <button class="btn primary">Save review</button>
       </form>
     </div>
   {% endif %}
-
 </div>
 {% endblock %}

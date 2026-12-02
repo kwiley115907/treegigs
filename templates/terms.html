@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Terms of Service — Tree Gigs{% endblock %}
+{% block content %}
+<div class="card legal">
+  <div class="kicker">Last updated: December 2026</div>
+  <h2>Terms of Service</h2>
+
+  <h3>1. What Tree Gigs is</h3>
+  <p>Tree Gigs is an online marketplace that connects people who need tree work ("Customers") with independent tree service providers ("Contractors"). Tree Gigs is not a tree service company, does not perform any work, and is not a party to any agreement between a Customer and a Contractor.</p>
+
+  <h3>2. Accounts</h3>
+  <p>You must be at least 18 years old and give accurate information. You are responsible for activity on your account and for keeping your password safe. We may suspend accounts that break these terms, post spam or fraudulent content, or harm other users.</p>
+
+  <h3>3. Contractors</h3>
+  <p>Contractors are independent businesses, not employees or agents of Tree Gigs. Contractors are solely responsible for their work, pricing, permits, licenses, insurance, safety, taxes, and compliance with local law. Profile details such as insurance status are self-reported and are not verified by Tree Gigs.</p>
+
+  <h3>4. Customers</h3>
+  <p>Customers are responsible for describing jobs accurately, having the right to authorize work on the property, and checking a Contractor's credentials (for example, asking for a certificate of insurance) before work begins.</p>
+
+  <h3>5. Bids, payment and disputes</h3>
+  <p>A bid is an offer from the Contractor to the Customer. Accepting a bid is an agreement between those two parties only. Payment is currently arranged directly between the Customer and the Contractor. Tree Gigs does not handle payments, guarantee work, or resolve disputes, though we may remove users or content at our discretion.</p>
+
+  <h3>6. Content you post</h3>
+  <p>You keep ownership of the photos, descriptions, messages and reviews you post, and you give Tree Gigs permission to display them to operate the service. Don't post anything illegal, misleading, abusive, or that you don't have the right to share. Reviews must reflect genuine experiences.</p>
+
+  <h3>7. Disclaimers and limitation of liability</h3>
+  <p>The service is provided "as is." To the fullest extent allowed by law, Tree Gigs is not liable for property damage, personal injury, or losses arising from work arranged through the service or from interactions between users. Tree work is dangerous, so please use qualified, insured professionals.</p>
+
+  <h3>8. Changes</h3>
+  <p>We may update these terms. If we make significant changes we'll update the date above. Continuing to use Tree Gigs means you accept the updated terms.</p>
+
+  <h3>9. Contact</h3>
+  <p>{% if support_email %}Questions? Email <a href="mailto:{{ support_email }}">{{ support_email }}</a>.{% else %}Questions? Contact us through the site.{% endif %}</p>
+</div>
+{% endblock %}

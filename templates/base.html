@@ -2,36 +2,44 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Tree Gigs{% endblock %}</title>
-  <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=20) }}">
-  <meta name="theme-color" content="#000000">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}Tree Gigs — Tree service marketplace{% endblock %}</title>
+  <meta name="description" content="{% block description %}Post a tree job, get bids from local tree service contractors, and track it from start to finish.{% endblock %}">
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/icon-192.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/icon-192.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=asset_version) }}">
+  {% block head %}{% endblock %}
+  <meta name="theme-color" content="#0b0f0c">
 </head>
 <body>
 
 <header class="topbar">
   <div class="topbar-inner topbar-centered">
-    <div class="brand brand-centered">
-      <img src="/static/img/logo.png" alt="Tree Gigs" class="logo logo-big">
+    <a class="brand brand-centered" href="{{ url_for('home') }}" style="text-decoration:none">
+      <img src="{{ url_for('static', filename='img/logo.png') }}" alt="Tree Gigs" class="logo logo-big" width="96" height="106">
       <div class="brand-text brand-text-centered">
         <strong>Tree Gigs</strong>
         <small>A marketplace for tree services</small>
       </div>
-    </div>
+    </a>
 
     <nav class="nav nav-centered">
-      <a href="/">Home</a>
-      <a href="/gigs">Available Gigs</a>
-      <a href="/gigs/map">Map</a>
+      <a href="{{ url_for('home') }}">Home</a>
+      <a href="{{ url_for('gigs_list') }}">Available Gigs</a>
+      <a href="{{ url_for('gigs_map') }}">Map</a>
       {% if current_user.is_authenticated %}
-        <a href="/gigs/new">Post Gig</a>
-        <a href="/dashboard">Dashboard</a>
-        <a href="/account">Account</a>
-        <a href="/logout">Logout</a>
+        {% if current_user.role in ['Customer', 'Admin'] %}<a href="{{ url_for('gigs_new') }}">Post Gig</a>{% endif %}
+        <a href="{{ url_for('dashboard') }}">Dashboard</a>
+        {% if current_user.is_admin %}<a href="{{ url_for('admin') }}">Admin</a>{% endif %}
+        <a href="{{ url_for('account') }}">Account</a>
+        <form method="post" action="{{ url_for('logout') }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="linklike">Logout</button>
+        </form>
       {% else %}
-        <a href="/login">Login</a>
-        <a href="/signup">Sign Up</a>
+        <a href="{{ url_for('login') }}">Login</a>
+        <a href="{{ url_for('signup') }}">Sign Up</a>
       {% endif %}
     </nav>
   </div>
@@ -40,7 +48,7 @@
 <main class="container">
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
-      <div class="flash">
+      <div class="flash" role="status">
         {% for cat, msg in messages %}
           <div class="flash-{{ cat }}">{{ msg }}</div>
         {% endfor %}
@@ -51,29 +59,29 @@
 </main>
 
 <footer class="footer-note">
-  <div>© 2025 Tree Gigs — All Rights Reserved.</div>
-  <img src="/static/img/bbb_logo.png" alt="BBB" />
+  <div>© {{ now_year }} Tree Gigs — All Rights Reserved.</div>
+  <div class="footer-links">
+    <a href="{{ url_for('terms') }}">Terms</a>
+    <a href="{{ url_for('privacy') }}">Privacy</a>
+    {% if support_email %}<a href="mailto:{{ support_email }}">Contact</a>{% endif %}
+  </div>
 </footer>
 
 <div class="bottom-nav">
   <div class="tabs">
-    <a class="tab" href="/">🏠 Home</a>
-    <a class="tab" href="/gigs">🔎 Gigs</a>
-    <a class="tab" href="/gigs/map">🗺️ Map</a>
+    <a class="tab" href="{{ url_for('home') }}">🏠 Home</a>
+    <a class="tab" href="{{ url_for('gigs_list') }}">🔎 Gigs</a>
+    <a class="tab" href="{{ url_for('gigs_map') }}">🗺️ Map</a>
     {% if current_user.is_authenticated %}
-      <a class="tab" href="/dashboard">📊 Dashboard</a>
+      <a class="tab" href="{{ url_for('dashboard') }}">📊 Dashboard</a>
+      <a class="tab" href="{{ url_for('account') }}">👤 Account</a>
     {% else %}
-      <a class="tab" href="/login">🔐 Login</a>
+      <a class="tab" href="{{ url_for('login') }}">🔐 Login</a>
     {% endif %}
   </div>
 </div>
 
-<script>
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/static/sw.js');
-  });
-}
-</script>
+{% block scripts %}{% endblock %}
+<script src="{{ url_for('static', filename='js/app.js', v=asset_version) }}"></script>
 </body>
 </html>

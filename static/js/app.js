@@ -1,0 +1,95 @@
+/* Tree Gigs front-end behaviour. Kept in one external file (no inline scripts)
+   so the Content-Security-Policy can block any injected script. */
+(function () {
+  'use strict';
+
+  // --- Service worker (offline page + faster static files) -------------------
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    });
+  }
+
+  // --- "Are you sure?" on forms with data-confirm -----------------------------
+  document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      if (!window.confirm(form.getAttribute('data-confirm'))) e.preventDefault();
+    });
+  });
+
+  // --- Prevent double-submits (slow mobile connections) -----------------------
+  document.querySelectorAll('form[method="post"]').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      if (e.defaultPrevented) return;
+      form.querySelectorAll('button').forEach(function (b) {
+        setTimeout(function () { b.disabled = true; }, 0);
+      });
+    });
+  });
+  // Re-enable buttons if the user comes back with the Back button (page restored from cache).
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form button').forEach(function (b) { b.disabled = false; });
+  });
+
+  function geolocate(onOk) {
+    if (!navigator.geolocation) { alert('Location is not supported on this device.'); return; }
+    navigator.geolocation.getCurrentPosition(onOk, function (err) {
+      alert('Could not get your location: ' + err.message);
+    }, { enableHighAccuracy: true, timeout: 10000 });
+  }
+
+  // --- GPS auto-fill on the "Post a gig" form ----------------------------------
+  var gpsBtn = document.querySelector('[data-gps-fill]');
+  if (gpsBtn) {
+    gpsBtn.addEventListener('click', function () {
+      geolocate(function (pos) {
+        document.getElementById('gps_lat').value = pos.coords.latitude.toFixed(6);
+        document.getElementById('gps_lng').value = pos.coords.longitude.toFixed(6);
+      });
+    });
+  }
+
+  // --- Map page -----------------------------------------------------------------
+  var mapEl = document.getElementById('map');
+  if (mapEl && window.L) {
+    var center = [parseFloat(mapEl.dataset.lat), parseFloat(mapEl.dataset.lng)];
+    var map = L.map(mapEl).setView(center, 11);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+
+    var dataEl = document.getElementById('gigs-data');
+    var markers = dataEl ? JSON.parse(dataEl.textContent) : [];
+    var bounds = [];
+    markers.forEach(function (g) {
+      // Build the popup with DOM text nodes: user-written titles can never become HTML.
+      var box = document.createElement('div');
+      var title = document.createElement('strong');
+      title.textContent = g.title;
+      box.appendChild(title);
+      box.appendChild(document.createElement('br'));
+      box.appendChild(document.createTextNode(g.service_type + (g.approx ? ' (approx. area)' : '')));
+      box.appendChild(document.createElement('br'));
+      var link = document.createElement('a');
+      link.href = g.url;
+      link.textContent = 'View details';
+      box.appendChild(link);
+      L.marker([g.lat, g.lng]).addTo(map).bindPopup(box);
+      bounds.push([g.lat, g.lng]);
+    });
+    if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
+    else if (bounds.length === 1) map.setView(bounds[0], 12);
+
+    var locateBtn = document.querySelector('[data-locate-me]');
+    if (locateBtn) {
+      locateBtn.addEventListener('click', function () {
+        geolocate(function (pos) {
+          var here = [pos.coords.latitude, pos.coords.longitude];
+          map.setView(here, 13);
+          L.circle(here, { radius: 60 }).addTo(map).bindPopup('You are here').openPopup();
+        });
+      });
+    }
+  }
+})();

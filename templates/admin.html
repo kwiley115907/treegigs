@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Admin — Tree Gigs{% endblock %}
+{% block content %}
+<h2>Admin</h2>
+<p class="muted"><a href="{{ url_for('dashboard', view='customer') }}">Open my customer dashboard</a></p>
+
+<div class="stats">
+  <div class="stat"><div class="label">Users</div><div class="value">{{ stats.users }}</div><div class="hint">{{ stats.contractors }} contractors</div></div>
+  <div class="stat"><div class="label">Open gigs</div><div class="value">{{ stats.open_gigs }}</div><div class="hint">{{ stats.completed_gigs }} completed</div></div>
+  <div class="stat"><div class="label">Bids</div><div class="value">{{ stats.bids }}</div><div class="hint">All time</div></div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="kicker">Moderation</div>
+    <h3>Users</h3>
+    <form method="get" class="form" style="max-width:420px">
+      <input name="q" value="{{ q }}" placeholder="Search email or name">
+    </form>
+    <div class="table-wrap">
+    <table class="tbl" style="margin-top:10px">
+      <tr><th>User</th><th>Role</th><th>Joined</th><th>Status</th><th></th></tr>
+      {% for u in users %}
+      <tr>
+        <td>{{ u.name }}<br><span class="muted small-text">{{ u.email }}</span></td>
+        <td>{{ u.role }}</td>
+        <td>{{ u.created_at.strftime('%Y-%m-%d') }}</td>
+        <td>{% if u.disabled %}<span class="chip cancelled">Disabled</span>{% else %}<span class="chip progress">Active</span>{% endif %}</td>
+        <td>
+          {% if u.id != current_user.id %}
+          <form method="post" action="{{ url_for('admin_toggle_user', user_id=u.id) }}" class="inline-form" data-confirm="{{ 'Re-enable' if u.disabled else 'Disable' }} {{ u.email }}?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn small ghost">{{ 'Enable' if u.disabled else 'Disable' }}</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="kicker">Content</div>
+    <h3>Recent gigs</h3>
+    <div class="table-wrap">
+    <table class="tbl">
+      <tr><th>Gig</th><th>Customer</th><th>Status</th><th>Posted</th><th></th></tr>
+      {% for g in gigs %}
+      <tr>
+        <td>{{ g.title }}<br><span class="muted small-text">{{ g.city or '' }}</span></td>
+        <td>{{ g.customer.name }}</td>
+        <td>{% include "_status_chip.html" %}</td>
+        <td>{{ g.created_at.strftime('%Y-%m-%d') }}</td>
+        <td><a class="btn small outline" href="{{ url_for('jobs_detail', gig_id=g.id) }}">Open</a></td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

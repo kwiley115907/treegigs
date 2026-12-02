@@ -1,15 +1,18 @@
 {% extends "base.html" %}
+{% block title %}{{ contractor.name }} — Tree Gigs contractor{% endblock %}
 {% block content %}
 <div class="hero" style="margin-top:0">
   <div class="kicker">Contractor</div>
-  <h2>{{ contractor.display_name or contractor.email }}</h2>
+  <h2>{{ contractor.name }}</h2>
   <p>
     {% if avg %}
       <span class="chip progress">★ {{ '%.1f'|format(avg) }}/5</span>
-      <span class="chip open">{{ count }} reviews</span>
+      <span class="chip open">{{ count }} review{{ '' if count == 1 else 's' }}</span>
     {% else %}
       <span class="chip open">No reviews yet</span>
     {% endif %}
+    <span class="chip">{{ jobs_done }} job{{ '' if jobs_done == 1 else 's' }} completed</span>
+    <span class="chip">Member since {{ contractor.created_at.strftime('%b %Y') }}</span>
   </p>
 </div>
 
@@ -17,29 +20,28 @@
   <div class="card half">
     <div class="kicker">Profile</div>
     <h3>About</h3>
-    <p>{{ prof.bio or "No bio yet." }}</p>
+    <p class="prewrap">{{ (prof.bio if prof else '') or "No bio yet." }}</p>
     <p style="margin-top:10px">
-      Insured: {% if prof and prof.insured %}<span class="chip progress">Yes</span>{% else %}<span class="chip open">No</span>{% endif %}
+      Insurance (self-reported): {% if prof and prof.insured %}<span class="chip progress">Yes</span>{% else %}<span class="chip open">Not stated</span>{% endif %}
     </p>
-    <p>
-      Equipment: <span style="color:var(--muted)">{{ (prof.equipment or "Not listed") }}</span><br>
-      Radius: <span style="color:var(--muted)">{{ prof.service_radius_miles if prof else 25 }} miles</span>
+    <p style="margin-top:6px">
+      Equipment: <span class="muted">{{ (prof.equipment if prof else '') or "Not listed" }}</span><br>
+      Radius: <span class="muted">{{ prof.service_radius_miles if prof else 25 }} miles</span>
     </p>
+    <p class="muted small-text" style="margin-top:10px">Tree Gigs doesn't verify licenses or insurance. Ask for a certificate of insurance before work starts.</p>
   </div>
 
   <div class="card half">
     <div class="kicker">Reviews</div>
     <h3>Recent</h3>
-    {% if reviews %}
-      {% for r in reviews %}
-        <div style="padding:10px; border-radius:14px; border:1px solid rgba(255,255,255,.08); background: rgba(0,0,0,.18); margin:10px 0">
-          <div style="color:var(--muted); font-size:12px">{{ r.created_at.strftime("%Y-%m-%d") }} • ★ {{ r.stars }}/5</div>
-          <div>{{ r.comment or "" }}</div>
-        </div>
-      {% endfor %}
+    {% for r in reviews %}
+      <div class="review">
+        <div class="muted small-text">{{ r.created_at.strftime("%Y-%m-%d") }} • ★ {{ r.stars }}/5</div>
+        <div class="prewrap">{{ r.comment or "" }}</div>
+      </div>
     {% else %}
       <div class="empty">No reviews yet.</div>
-    {% endif %}
+    {% endfor %}
   </div>
 </div>
 {% endblock %}

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments (recreate with: python -m venv venv)
+venv/
+.venv/
+
+# Local database & user uploads — never commit these (they hold real user data)
+*.db
+*.sqlite3
+uploads/
+static/uploads/
+
+# Secrets / local config
+.env
+.env.*
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

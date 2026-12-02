@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Privacy Policy — Tree Gigs{% endblock %}
+{% block content %}
+<div class="card legal">
+  <div class="kicker">Last updated: December 2026</div>
+  <h2>Privacy Policy</h2>
+
+  <h3>What we collect</h3>
+  <p><strong>Account info:</strong> name or business name, email, optional phone number, and a securely hashed password (we never store your actual password).<br>
+  <strong>Gig info:</strong> job title, description, service type, street address, city/ZIP, optional GPS location, requested date, budget and photos.<br>
+  <strong>Activity:</strong> bids, private messages, reviews, and basic server logs (such as IP address and pages requested) used for security and troubleshooting.</p>
+
+  <h3>Who can see what</h3>
+  <p><strong>Public:</strong> gig titles, descriptions, service type, city/ZIP, photos, an approximate map location (rounded to about 1 km), contractor profiles and reviews.<br>
+  <strong>Logged-in contractors:</strong> the street address and exact location of gigs, so they can quote accurately.<br>
+  <strong>Only the customer:</strong> bid amounts from each contractor. A contractor sees only their own bid.<br>
+  <strong>Only the two people in the conversation:</strong> private messages.<br>
+  <strong>After a bid is accepted:</strong> the customer and hired contractor can see each other's phone number (if provided).<br>
+  Site administrators can access data when needed to run the service, prevent abuse, or comply with the law.</p>
+
+  <h3>Photos</h3>
+  <p>When you upload a photo we resize it and remove hidden metadata, including the GPS location your phone may embed. Avoid posting photos that show house numbers, license plates or people's faces.</p>
+
+  <h3>How we use your information</h3>
+  <p>To run the marketplace, send emails about bids, messages and password resets, keep the service secure, and improve it. We do not sell your personal information. You can turn off job notification emails on your Account page. Password reset emails are always sent.</p>
+
+  <h3>Service providers</h3>
+  <p>We use trusted providers to host the site and database and to deliver email. Map tiles are loaded from OpenStreetMap, which receives your IP address when you view the map.</p>
+
+  <h3>Cookies</h3>
+  <p>We use only essential cookies to keep you logged in and to protect forms against forgery. We don't use advertising or tracking cookies.</p>
+
+  <h3>Your choices</h3>
+  <p>You can update your account details at any time. To delete your account or get a copy of your data, contact us{% if support_email %} at <a href="mailto:{{ support_email }}">{{ support_email }}</a>{% endif %}.</p>
+
+  <h3>Children</h3>
+  <p>Tree Gigs is not intended for anyone under 18.</p>
+
+  <h3>Changes</h3>
+  <p>We'll update the date above when this policy changes.</p>
+</div>
+{% endblock %}

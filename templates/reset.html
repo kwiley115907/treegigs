@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Choose a new password — Tree Gigs{% endblock %}
+{% block content %}
+<h2>Choose a new password</h2>
+<form method="post" action="{{ url_for('reset_password', token=token) }}" class="form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="password">New password (8+ characters)</label>
+  <input id="password" name="password" type="password" minlength="8" required autocomplete="new-password">
+  <label for="confirm">Confirm new password</label>
+  <input id="confirm" name="confirm" type="password" minlength="8" required autocomplete="new-password">
+  <button class="btn primary">Save password</button>
+</form>
+{% endblock %}

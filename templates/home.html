@@ -6,12 +6,14 @@
     <p>Post a gig, get bids from nearby contractors, and track your job from Open → In-Progress → Completed.</p>
 
     <div class="actions">
-      <a class="btn primary" href="/gigs/new">Post a Gig</a>
-      <a class="btn ghost" href="/gigs">Browse Gigs</a>
+      {% if not current_user.is_authenticated or current_user.role in ['Customer', 'Admin'] %}
+        <a class="btn primary" href="{{ url_for('gigs_new') }}">Post a Gig</a>
+      {% endif %}
+      <a class="btn ghost" href="{{ url_for('gigs_list') }}">Browse Gigs</a>
       {% if current_user.is_authenticated %}
-        <a class="btn outline" href="/dashboard">Go to Dashboard</a>
+        <a class="btn outline" href="{{ url_for('dashboard') }}">Go to Dashboard</a>
       {% else %}
-        <a class="btn outline" href="/signup">Create Account</a>
+        <a class="btn outline" href="{{ url_for('signup') }}">Create Account</a>
       {% endif %}
     </div>
   </div>
@@ -20,17 +22,17 @@
     <div class="card third">
       <div class="kicker">Customers</div>
       <h3>Get bids fast</h3>
-      <p>Post details, location, and photos later if you want. Contractors bid quickly.</p>
+      <p>Describe the job and add photos. Local contractors send you quotes, and you pick the one you like.</p>
     </div>
     <div class="card third">
       <div class="kicker">Contractors</div>
       <h3>Quote in seconds</h3>
-      <p>See open gigs, bid, and manage upcoming jobs from your dashboard.</p>
+      <p>See open gigs near you, send a bid, chat with the customer, and manage upcoming jobs from your dashboard.</p>
     </div>
     <div class="card third">
-      <div class="kicker">Tax-ready</div>
-      <h3>Export one-year history</h3>
-      <p>Customers can export a CSV of completed jobs for tax purposes.</p>
+      <div class="kicker">Your privacy</div>
+      <h3>Address stays private</h3>
+      <p>The public only sees your city. Your street address goes only to contractors with an account. You can export a year of job history anytime.</p>
     </div>
   </div>
 {% endblock %}

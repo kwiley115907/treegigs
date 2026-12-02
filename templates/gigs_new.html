@@ -1,77 +1,74 @@
 {% extends "base.html" %}
+{% block title %}Post a gig — Tree Gigs{% endblock %}
 {% block content %}
 <div class="hero" style="margin-top:0">
   <div class="kicker">Create</div>
   <h2>Post New Gig</h2>
-  <p>Add photos for faster bids. GPS can auto-fill if you allow location.</p>
+  <p>Add photos for faster bids. Your street address is only shown to contractors with an account. The public only sees your city.</p>
 </div>
 
 <form method="post" class="form" enctype="multipart/form-data" style="margin-top:12px">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="row">
     <div>
-      <label>Title</label>
-      <input name="title" type="text" required>
+      <label for="title">Title</label>
+      <input id="title" name="title" type="text" value="{{ form.get('title', '') }}" placeholder="Remove dead oak in back yard" required maxlength="255">
     </div>
     <div>
-      <label>Date Requested</label>
-      <input name="date_requested" type="date" required>
+      <label for="date_requested">Date Requested</label>
+      <input id="date_requested" name="date_requested" type="date" value="{{ form.get('date_requested', '') }}" required>
     </div>
   </div>
 
-  <label>Description</label>
-  <textarea name="description" required rows="4"></textarea>
+  <label for="description">Description</label>
+  <textarea id="description" name="description" required rows="4" maxlength="5000" placeholder="Tree size, access (gate width, power lines), haul-away needed?">{{ form.get('description', '') }}</textarea>
 
   <div class="row">
     <div>
-      <label>Service Type</label>
-      <select name="service_type" required>
-        <option>Tree Trim (Palm)</option>
-        <option>Tree Trim (Hardwood)</option>
-        <option>Take-Down (Palm)</option>
-        <option>Take-Down (Hardwood)</option>
-        <option>Up-root</option>
-        <option>Stump Grind</option>
+      <label for="service_type">Service Type</label>
+      <select id="service_type" name="service_type" required>
+        {% for s in service_types %}
+          <option {{ 'selected' if form.get('service_type') == s }}>{{ s }}</option>
+        {% endfor %}
       </select>
     </div>
     <div>
-      <label>Price Estimate (optional)</label>
-      <input name="price_estimate" type="number" step="0.01">
+      <label for="price_estimate">Your budget (optional)</label>
+      <input id="price_estimate" name="price_estimate" type="number" step="0.01" min="0" value="{{ form.get('price_estimate', '') }}" placeholder="$">
     </div>
   </div>
-
-  <label>Address</label>
-  <textarea name="address" required rows="2"></textarea>
 
   <div class="row">
     <div>
-      <label>GPS Latitude</label>
-      <input name="gps_lat" id="gps_lat" type="text" placeholder="auto">
+      <label for="address">Street address (private)</label>
+      <input id="address" name="address" type="text" value="{{ form.get('address', '') }}" placeholder="123 Oak St" required maxlength="500" autocomplete="street-address">
     </div>
     <div>
-      <label>GPS Longitude</label>
-      <input name="gps_lng" id="gps_lng" type="text" placeholder="auto">
+      <label for="city">City / ZIP (shown publicly)</label>
+      <input id="city" name="city" type="text" value="{{ form.get('city', '') }}" placeholder="Corpus Christi, TX 78412" required maxlength="120">
     </div>
   </div>
 
+  <div class="row">
+    <div>
+      <label for="gps_lat">GPS Latitude (optional)</label>
+      <input name="gps_lat" id="gps_lat" type="text" inputmode="decimal" value="{{ form.get('gps_lat', '') }}" placeholder="auto">
+    </div>
+    <div>
+      <label for="gps_lng">GPS Longitude (optional)</label>
+      <input name="gps_lng" id="gps_lng" type="text" inputmode="decimal" value="{{ form.get('gps_lng', '') }}" placeholder="auto">
+    </div>
+  </div>
+  <p class="muted">Standing at the job site? Tap below so your gig shows on the map.</p>
+
   <div class="actions" style="justify-content:flex-start">
-    <button type="button" class="btn ghost" onclick="fillGPS()">📍 Auto-fill GPS</button>
+    <button type="button" class="btn ghost" data-gps-fill>📍 Auto-fill GPS</button>
   </div>
 
-  <label>Photos (optional)</label>
-  <input name="photos" type="file" accept="image/*" multiple>
+  <label for="photos">Photos (optional, up to 12)</label>
+  <input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+  <p class="muted">Photos are visible to anyone browsing. We remove hidden location data from them automatically.</p>
 
   <button class="btn primary">Create Gig</button>
 </form>
-
-<script>
-function fillGPS(){
-  if(!navigator.geolocation){ alert("Geolocation not supported"); return; }
-  navigator.geolocation.getCurrentPosition((pos)=>{
-    document.getElementById('gps_lat').value = pos.coords.latitude.toFixed(6);
-    document.getElementById('gps_lng').value = pos.coords.longitude.toFixed(6);
-  }, (err)=>{
-    alert("GPS error: " + err.message);
-  }, { enableHighAccuracy:true, timeout:10000 });
-}
-</script>
 {% endblock %}

@@ -1,65 +1,95 @@
 {% extends "base.html" %}
+{% block title %}Account — Tree Gigs{% endblock %}
 {% block content %}
 <div class="hero" style="margin-top:0">
   <div class="kicker">Account</div>
-  <h2>{{ current_user.display_name or current_user.email }}</h2>
-  <p>Role: <span class="chip open">{{ current_user.role }}</span></p>
+  <h2>{{ current_user.name }}</h2>
+  <p>{{ current_user.email }} • Role: <span class="chip open">{{ current_user.role }}</span>
+    {% if current_user.role == 'Contractor' %} • <a href="{{ url_for('contractor_profile', contractor_id=current_user.id) }}">View my public profile</a>{% endif %}
+  </p>
 </div>
 
 <div class="grid">
   <div class="card half">
     <h3>Basic info</h3>
-    <form method="post" action="/account/save" class="form">
+    <form method="post" action="{{ url_for('account_save') }}" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="row">
         <div>
-          <label>Display name</label>
-          <input name="display_name" value="{{ current_user.display_name or '' }}" placeholder="Name">
+          <label for="display_name">Name or business name</label>
+          <input id="display_name" name="display_name" value="{{ current_user.display_name or '' }}" required maxlength="120">
         </div>
         <div>
-          <label>Phone</label>
-          <input name="phone" value="{{ current_user.phone or '' }}" placeholder="(xxx) xxx-xxxx">
+          <label for="phone">Phone</label>
+          <input id="phone" name="phone" type="tel" value="{{ current_user.phone or '' }}" placeholder="(xxx) xxx-xxxx">
         </div>
       </div>
+      <p class="muted small-text">Your phone number is only shared with the other person once a bid is accepted.</p>
 
       {% if current_user.role == "Contractor" %}
-        <label>Bio</label>
-        <textarea name="bio" rows="3" placeholder="Experience, specialties, etc.">{{ prof.bio if prof else '' }}</textarea>
+        <label for="bio">Bio</label>
+        <textarea id="bio" name="bio" rows="3" maxlength="4000" placeholder="Experience, specialties, certifications (e.g. ISA Certified Arborist)…">{{ prof.bio if prof else '' }}</textarea>
 
         <div class="row">
           <div>
-            <label>Equipment (comma-separated)</label>
-            <input name="equipment" value="{{ prof.equipment if prof else '' }}" placeholder="Bucket truck, chipper, climber gear...">
+            <label for="equipment">Equipment (comma-separated)</label>
+            <input id="equipment" name="equipment" value="{{ prof.equipment if prof else '' }}" placeholder="Bucket truck, chipper, climber gear...">
           </div>
           <div>
-            <label>Service radius (miles)</label>
-            <input name="service_radius_miles" value="{{ prof.service_radius_miles if prof else 25 }}" type="number">
+            <label for="service_radius_miles">Service radius (miles)</label>
+            <input id="service_radius_miles" name="service_radius_miles" value="{{ prof.service_radius_miles if prof else 25 }}" type="number" min="1" max="500">
           </div>
         </div>
 
-        <label style="display:flex;gap:10px;align-items:center">
+        <label class="check">
           <input type="checkbox" name="insured" {% if prof and prof.insured %}checked{% endif %}>
-          I am insured
+          I carry liability insurance (customers may ask for proof)
         </label>
       {% endif %}
+
+      <label class="check">
+        <input type="checkbox" name="email_notifications" {% if current_user.email_notifications %}checked{% endif %}>
+        Email me about new bids, messages and job updates
+      </label>
 
       <button class="btn primary">Save</button>
     </form>
   </div>
 
   <div class="card half">
-    <h3>Role</h3>
-    <form method="post" action="/account/role" class="form">
-      <label>Switch role</label>
-      <select name="role">
-        <option value="Customer" {{ 'selected' if current_user.role=='Customer' else '' }}>Customer</option>
-        <option value="Contractor" {{ 'selected' if current_user.role=='Contractor' else '' }}>Contractor</option>
+    <h3>Change password</h3>
+    <form method="post" action="{{ url_for('account_password') }}" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="current_password">Current password</label>
+      <input id="current_password" name="current_password" type="password" required autocomplete="current-password">
+      <label for="new_password">New password (8+ characters)</label>
+      <input id="new_password" name="new_password" type="password" minlength="8" required autocomplete="new-password">
+      <button class="btn ghost">Change password</button>
+    </form>
+
+    {% if not current_user.is_admin %}
+    <h3 style="margin-top:18px">Role</h3>
+    <form method="post" action="{{ url_for('set_role') }}" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="role">Switch role</label>
+      <select id="role" name="role">
+        <option value="Customer" {{ 'selected' if current_user.role=='Customer' }}>Customer</option>
+        <option value="Contractor" {{ 'selected' if current_user.role=='Contractor' }}>Contractor</option>
       </select>
       <button class="btn ghost">Update role</button>
     </form>
+    {% endif %}
 
+    <form method="post" action="{{ url_for('logout') }}" style="margin-top:18px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn outline">Log out</button>
+    </form>
+
+    {% if current_user.role == 'Contractor' %}
     <div class="empty" style="margin-top:12px">
-      Tip: Contractors should fill out bio + equipment to win more bids.
+      Tip: contractors with a bio, equipment list and insurance win more bids.
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}
