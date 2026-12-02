@@ -5,6 +5,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 from conftest import appmod, login, make_client, png_bytes, post_gig, signup
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -275,7 +277,7 @@ def test_contractor_cannot_post_gig(app, client):
 
 # ---------------------------------------------------------------- photos
 def test_photo_upload_resizes_and_strips_gps(app, client):
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")
     signup(client, "p@x.com")
     # A big JPEG carrying GPS EXIF data, like a phone photo.
     exif = Image.Exif()

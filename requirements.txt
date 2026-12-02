@@ -1,4 +1,5 @@
-# Production dependencies (installed by Render). Pinned so every deploy is identical.
+# Production dependencies (Vercel and Render). Pinned so every deploy is identical.
+# Keep in sync with [project].dependencies in pyproject.toml (a test checks this).
 Flask==3.1.3
 Werkzeug==3.1.9
 Flask-SQLAlchemy==3.1.1
@@ -8,5 +9,7 @@ Flask-WTF==1.3.0          # CSRF protection on every form
 Flask-Limiter==4.1.1      # rate limiting (login brute-force protection)
 Flask-Migrate==4.1.0      # database migrations (Alembic)
 Pillow==13.0.0            # photo resizing + strips GPS metadata
-psycopg[binary]==3.3.9    # PostgreSQL driver (Render database)
-gunicorn==27.0.1          # production web server
+psycopg[binary]==3.3.9    # PostgreSQL driver
+gunicorn==27.0.1          # production web server (Render; Vercel runs the app itself)
+vercel-blob==0.6.2        # photo storage on Vercel
+redis==8.2.0              # shared rate-limit counters (Upstash Redis on Vercel)

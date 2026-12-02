@@ -17,6 +17,58 @@
     });
   });
 
+  // --- Shrink photos in the browser before uploading ---------------------------
+  // Phone photos are 3-12 MB each; Vercel accepts about 4.5 MB per request. Resizing to
+  // 1600px JPEG (~200-500 KB) keeps uploads under that and makes them fast on mobile data.
+  var MAX_SIDE = 1600;
+  function shrink(file) {
+    if (!/^image\//.test(file.type) || !window.createImageBitmap) return Promise.resolve(file);
+    return createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (bmp) {
+      var scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+      if (scale === 1 && file.size < 1024 * 1024) return file;  // already small
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      return new Promise(function (resolve) {
+        canvas.toBlob(function (blob) {
+          resolve(blob ? new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file);
+        }, 'image/jpeg', 0.85);
+      });
+    }).catch(function () { return file; });  // unreadable here: let the server decide
+  }
+
+  document.querySelectorAll('form[data-resize-images]').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      if (form.dataset.resized === '1' || typeof DataTransfer === 'undefined') return;
+      var inputs = Array.prototype.filter.call(form.querySelectorAll('input[type=file]'),
+        function (i) { return i.files && i.files.length; });
+      if (!inputs.length) return;
+      e.preventDefault();
+      var buttons = form.querySelectorAll('button');
+      buttons.forEach(function (b) { b.disabled = true; });
+      Promise.all(inputs.map(function (input) {
+        return Promise.all(Array.prototype.map.call(input.files, shrink)).then(function (files) {
+          var dt = new DataTransfer();
+          files.forEach(function (f) { dt.items.add(f); });
+          input.files = dt.files;
+        });
+      })).then(function () {
+        var max = parseInt(form.dataset.maxBytes || '0', 10), total = 0;
+        inputs.forEach(function (i) {
+          Array.prototype.forEach.call(i.files, function (f) { total += f.size; });
+        });
+        if (max && total > max * 0.9) {
+          buttons.forEach(function (b) { b.disabled = false; });
+          alert('Those photos are too large to upload at once. Please pick fewer photos and add the rest after.');
+          return;
+        }
+        form.dataset.resized = '1';
+        form.submit();  // plain submit() skips these handlers, so this runs once
+      });
+    });
+  });
+
   // --- Prevent double-submits (slow mobile connections) -----------------------
   document.querySelectorAll('form[method="post"]').forEach(function (form) {
     form.addEventListener('submit', function (e) {

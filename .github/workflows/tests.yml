@@ -25,12 +25,13 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Unit & integration tests
         run: python -m pytest -q
-      - name: Migrations run on real PostgreSQL (same as Render's pre-deploy step)
+      - name: Vercel build step migrates a real PostgreSQL database
         env:
+          VERCEL: "1"
+          VERCEL_ENV: production
           APP_ENV: production
           SECRET_KEY: ci-only
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/treegigs
-          UPLOAD_DIR: /tmp/uploads
+          POSTGRES_URL: postgres://postgres:postgres@localhost:5432/treegigs
         run: |
-          flask --app app db upgrade
+          python scripts/vercel_build.py
           flask --app app db check

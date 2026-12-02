@@ -41,8 +41,8 @@
       <div class="photo-grid">
         {% for p in photos %}
           <div class="photo">
-            <a href="{{ url_for('uploaded_file', filename=p.filename) }}" target="_blank" rel="noopener">
-              <img src="{{ url_for('uploaded_file', filename=p.filename) }}" alt="Photo of the job" loading="lazy">
+            <a href="{{ photo_url(p.filename) }}" target="_blank" rel="noopener">
+              <img src="{{ photo_url(p.filename) }}" alt="Photo of the job" loading="lazy">
             </a>
             {% if owner %}
               <form method="post" action="{{ url_for('delete_photo', gig_id=gig.id, photo_id=p.id) }}" data-confirm="Remove this photo?">
@@ -57,8 +57,8 @@
       <div class="empty">No photos uploaded.</div>
     {% endif %}
 
-    {% if owner and gig.status in ['Open', 'In-Progress'] %}
-      <form method="post" action="{{ url_for('add_photos', gig_id=gig.id) }}" enctype="multipart/form-data" class="form" style="margin-top:12px">
+    {% if owner and photos_enabled and gig.status in ['Open', 'In-Progress'] %}
+      <form method="post" action="{{ url_for('add_photos', gig_id=gig.id) }}" enctype="multipart/form-data" class="form" style="margin-top:12px" data-resize-images data-max-bytes="{{ max_upload_bytes }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="more_photos">Add more photos</label>
         <input id="more_photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple>

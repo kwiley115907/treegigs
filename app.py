@@ -24,7 +24,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from functools import wraps
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import click
 from flask import (
@@ -55,10 +55,12 @@ except ImportError:  # pragma: no cover - lets the app still run on Termux witho
 
 # =============================================================================
 # 1. Configuration — everything secret or environment-specific comes from env vars
+#    Works on: Vercel (primary), Render, and locally (Termux / laptop).
 # =============================================================================
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
+ON_VERCEL = bool(os.getenv("VERCEL"))  # Vercel sets VERCEL=1 on every deployment
 
 
 def _env_bool(name, default=False):
@@ -68,16 +70,41 @@ def _env_bool(name, default=False):
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _database_url():
-    url = (os.getenv("DATABASE_URL") or "").strip()
+# Query parameters some hosts add to Postgres URLs that the psycopg driver rejects.
+_NON_LIBPQ_PARAMS = {"supa", "pgbouncer", "schema", "connection_limit"}
+
+
+def database_url_from_env(env=os.environ):
+    """Pick the database URL (Vercel/Neon/Supabase/Render all name it a bit differently)."""
+    url = (env.get("DATABASE_URL") or env.get("POSTGRES_URL") or "").strip()
     if not url:
-        return "sqlite:///" + os.path.join(BASE_DIR, "treegigs.db")
-    # Render gives "postgres://..." or "postgresql://...". Point both at the psycopg (v3)
-    # driver explicitly so a library upgrade can never silently switch drivers.
+        return ""
     for prefix in ("postgres://", "postgresql://"):
         if url.startswith(prefix):
-            return "postgresql+psycopg://" + url[len(prefix):]
+            # Name the psycopg (v3) driver explicitly so a library upgrade can't switch drivers.
+            url = "postgresql+psycopg://" + url[len(prefix):]
+            parts = urlsplit(url)
+            query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                     if k not in _NON_LIBPQ_PARAMS]
+            url = urlunsplit(parts._replace(query=urlencode(query)))
+            break
     return url
+
+
+def _engine_options(url):
+    if not url.startswith("postgresql"):
+        return {}
+    opts = {
+        "pool_pre_ping": True,  # drop dead connections (e.g. after a Vercel function was frozen)
+        # psycopg prepares repeated queries; that breaks behind PgBouncer-style poolers
+        # (Neon/Supabase pooled URLs), so turn it off. Costs nothing noticeable.
+        "connect_args": {"prepare_threshold": None},
+    }
+    if ON_VERCEL:  # many short-lived instances -> keep each one's pool tiny
+        opts.update(pool_size=2, max_overflow=3, pool_recycle=120)
+    else:
+        opts.update(pool_recycle=300)
+    return opts
 
 
 SECRET_KEY = os.getenv("SECRET_KEY")
@@ -86,9 +113,25 @@ if not SECRET_KEY:
         raise RuntimeError("SECRET_KEY must be set when APP_ENV=production")
     SECRET_KEY = "dev-only-insecure-key"  # fine for your phone, never for the internet
 
-DATABASE_URL = _database_url()
+DATABASE_URL = database_url_from_env()
+if not DATABASE_URL:
+    if IS_PRODUCTION:
+        raise RuntimeError("DATABASE_URL (or POSTGRES_URL) must be set when APP_ENV=production")
+    DATABASE_URL = "sqlite:///" + os.path.join(BASE_DIR, "treegigs.db")
+
+# Where photos live:
+#   "blob"     -> Vercel Blob (set automatically when a Blob store is connected to the project)
+#   "disk"     -> a folder (your phone, or Render's persistent disk)
+#   "disabled" -> on Vercel without Blob: the disk there is temporary, so uploads would vanish
+if os.getenv("BLOB_READ_WRITE_TOKEN") or os.getenv("VERCEL_BLOB_READ_WRITE_TOKEN"):
+    PHOTO_STORAGE = "blob"
+elif ON_VERCEL and not os.getenv("UPLOAD_DIR"):
+    PHOTO_STORAGE = "disabled"
+else:
+    PHOTO_STORAGE = "disk"
 UPLOAD_DIR = os.getenv("UPLOAD_DIR") or os.path.join(BASE_DIR, "uploads")
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+if PHOTO_STORAGE == "disk":
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 ALLOWED_EXT = {"png", "jpg", "jpeg", "webp"}
 MAX_PHOTOS_PER_GIG = 12
@@ -98,18 +141,35 @@ SERVICE_TYPES = [
     "Take-Down (Hardwood)", "Up-root", "Stump Grind", "Storm Cleanup", "Other",
 ]
 GIG_STATUSES = ["Open", "In-Progress", "Completed", "Cancelled"]
-# Changes on every Render deploy -> browsers fetch fresh CSS/JS automatically.
-ASSET_VERSION = (os.getenv("RENDER_GIT_COMMIT") or "")[:8] or str(int(time.time()))
+# Changes on every deploy -> browsers fetch fresh CSS/JS automatically.
+ASSET_VERSION = ((os.getenv("VERCEL_GIT_COMMIT_SHA") or os.getenv("RENDER_GIT_COMMIT") or "")[:8]
+                 or str(int(time.time())))
 
-app = Flask(__name__)
+
+def _default_site_url():
+    if os.getenv("VERCEL_ENV") == "production" and os.getenv("VERCEL_PROJECT_PRODUCTION_URL"):
+        return "https://" + os.environ["VERCEL_PROJECT_PRODUCTION_URL"]
+    return ""
+
+
+def _ratelimit_storage():
+    # Upstash Redis (Vercel Marketplace) sets REDIS_URL; counters are then shared by every instance.
+    return os.getenv("RATELIMIT_STORAGE_URI") or os.getenv("REDIS_URL") or "memory://"
+
+
+# Static files live in public/static: Vercel's CDN serves public/** directly, and Flask
+# serves the same folder at /static when running on your phone or on Render.
+app = Flask(__name__, static_folder="public/static", static_url_path="/static")
+if "static" not in app.view_functions:  # folder not bundled (CDN-only) -> keep url_for() working
+    app.add_url_rule("/static/<path:filename>", endpoint="static", view_func=lambda filename: abort(404))
+
 app.config.update(
     SECRET_KEY=SECRET_KEY,
     SQLALCHEMY_DATABASE_URI=DATABASE_URL,
-    SQLALCHEMY_ENGINE_OPTIONS=(
-        {"pool_pre_ping": True, "pool_recycle": 300}
-        if DATABASE_URL.startswith("postgresql") else {}
-    ),
-    MAX_CONTENT_LENGTH=int(os.getenv("MAX_UPLOAD_MB", "40")) * 1024 * 1024,
+    SQLALCHEMY_ENGINE_OPTIONS=_engine_options(DATABASE_URL),
+    # Vercel rejects request bodies over ~4.5 MB, so stay under it there (photos are
+    # shrunk in the browser before upload anyway).
+    MAX_CONTENT_LENGTH=int(float(os.getenv("MAX_UPLOAD_MB", "4" if ON_VERCEL else "40")) * 1024 * 1024),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=IS_PRODUCTION,
@@ -120,9 +180,10 @@ app.config.update(
     PREFERRED_URL_SCHEME="https" if IS_PRODUCTION else "http",
     WTF_CSRF_TIME_LIMIT=None,  # token lives as long as the session (phones leave tabs open)
     RATELIMIT_ENABLED=_env_bool("RATELIMIT_ENABLED", True),
-    RATELIMIT_STORAGE_URI=os.getenv("RATELIMIT_STORAGE_URI", "memory://"),
+    RATELIMIT_STORAGE_URI=_ratelimit_storage(),
+    RATELIMIT_SWALLOW_ERRORS=True,  # if Redis hiccups, keep serving instead of erroring
     # Public base URL used in emails, e.g. https://treegigs.com (avoids Host-header spoofing)
-    SITE_URL=(os.getenv("SITE_URL") or "").rstrip("/"),
+    SITE_URL=(os.getenv("SITE_URL") or _default_site_url()).rstrip("/"),
     SUPPORT_EMAIL=os.getenv("SUPPORT_EMAIL", ""),
     MAP_CENTER=(
         float(os.getenv("MAP_CENTER_LAT", "27.8006")),
@@ -135,12 +196,14 @@ app.config.update(
     SMTP_USERNAME=os.getenv("SMTP_USERNAME", ""),
     SMTP_PASSWORD=os.getenv("SMTP_PASSWORD", ""),
     MAIL_FROM=os.getenv("MAIL_FROM", "TreeGigs <no-reply@example.com>"),
+    # Background threads can be frozen once a Vercel function has replied, so send inline there.
+    EMAIL_ASYNC=_env_bool("EMAIL_ASYNC", not ON_VERCEL),
     MAIL_OUTBOX=None,  # tests set this to a list to capture emails
 )
 
-# Render sits in front of the app as a reverse proxy. Trust exactly N hops of
-# X-Forwarded-For so rate limiting sees the real client IP (and it can't be spoofed).
-_proxy_hops = int(os.getenv("TRUSTED_PROXY_HOPS", "1" if IS_PRODUCTION else "0"))
+# A proxy sits in front of the app (Vercel's edge / Render's load balancer). Both overwrite
+# or append X-Forwarded-For; trusting exactly 1 hop gives the real client IP for rate limiting.
+_proxy_hops = int(os.getenv("TRUSTED_PROXY_HOPS", "1" if (IS_PRODUCTION or ON_VERCEL) else "0"))
 if _proxy_hops > 0:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=_proxy_hops, x_proto=_proxy_hops)
 
@@ -148,6 +211,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 app.logger.setLevel(logging.INFO)
 if Image is None:
     app.logger.warning("Pillow is not installed: photos will NOT be resized or stripped of GPS data.")
+if PHOTO_STORAGE == "disabled":
+    app.logger.error("Photo uploads are OFF: connect a Vercel Blob store to this project to enable them.")
+if ON_VERCEL and app.config["RATELIMIT_STORAGE_URI"] == "memory://":
+    app.logger.warning("Rate limits are per-instance; add Upstash Redis (REDIS_URL) to share them.")
 
 
 # =============================================================================
@@ -399,9 +466,9 @@ def send_email(to, subject, body):
         try:
             context = ssl.create_default_context()
             if cfg["SMTP_PORT"] == 465:
-                server = smtplib.SMTP_SSL(cfg["SMTP_HOST"], 465, timeout=20, context=context)
+                server = smtplib.SMTP_SSL(cfg["SMTP_HOST"], 465, timeout=10, context=context)
             else:
-                server = smtplib.SMTP(cfg["SMTP_HOST"], cfg["SMTP_PORT"], timeout=20)
+                server = smtplib.SMTP(cfg["SMTP_HOST"], cfg["SMTP_PORT"], timeout=10)
                 server.starttls(context=context)
             with server:
                 if cfg["SMTP_USERNAME"]:
@@ -410,7 +477,10 @@ def send_email(to, subject, body):
         except Exception:
             app.logger.exception("Failed to send email to %s (%s)", to, subject)
 
-    threading.Thread(target=_deliver, daemon=True).start()
+    if cfg["EMAIL_ASYNC"]:
+        threading.Thread(target=_deliver, daemon=True).start()
+    else:
+        _deliver()  # Vercel: finish sending before the function replies
 
 
 def notify(user, subject, body):
@@ -425,31 +495,67 @@ def allowed_file(filename):
     return filename.rsplit(".", 1)[1].lower().strip() in ALLOWED_EXT
 
 
+def _blob_api():
+    """Vercel Blob client (imported only when used, so Termux doesn't need it installed)."""
+    from vercel.blob import sync as blob
+    return blob
+
+
+def store_photo(gig_id, data, ext):
+    """Save image bytes; returns what we keep in GigPhoto.filename (a filename or a Blob URL)."""
+    name = f"{uuid.uuid4().hex}.{ext}"
+    if PHOTO_STORAGE == "blob":
+        result = _blob_api().put_blob(
+            f"gigs/{gig_id}/{name}", data, access="public",
+            content_type="image/jpeg" if ext == "jpg" else f"image/{ext}",
+            cache_control_max_age=60 * 60 * 24 * 365,  # names are random, so cache "forever"
+        )
+        return result.url
+    with open(os.path.join(UPLOAD_DIR, name), "wb") as fh:
+        fh.write(data)
+    return name
+
+
+def remove_stored_photo(stored):
+    try:
+        if stored.startswith("https://"):
+            _blob_api().delete_blob(stored)
+        else:
+            os.remove(os.path.join(UPLOAD_DIR, stored))
+    except Exception:
+        app.logger.warning("Could not delete stored photo %s", stored)
+
+
+def photo_url(stored):
+    return stored if stored.startswith("https://") else url_for("uploaded_file", filename=stored)
+
+
 def save_photos(gig, files):
     """Validate, resize and strip metadata (incl. GPS location) from uploaded photos."""
+    files = [f for f in files if f and f.filename]
+    if files and PHOTO_STORAGE == "disabled":
+        return 0, len(files)
     existing = GigPhoto.query.filter_by(gig_id=gig.id).count()
     added = skipped = 0
     for f in files:
-        if not f or not f.filename:
-            continue
         if existing + added >= MAX_PHOTOS_PER_GIG or not allowed_file(f.filename):
             skipped += 1
             continue
         try:
             if Image is not None:
-                stored = f"{uuid.uuid4().hex}.jpg"
                 img = Image.open(f.stream)
                 img = ImageOps.exif_transpose(img)  # keep phone photos upright
                 img = img.convert("RGB")
                 img.thumbnail((PHOTO_MAX_SIDE, PHOTO_MAX_SIDE))
+                buf = io.BytesIO()
                 # Saving without exif= drops all metadata, including the GPS position.
-                img.save(os.path.join(UPLOAD_DIR, stored), "JPEG", quality=82, optimize=True)
+                img.save(buf, "JPEG", quality=82, optimize=True)
+                data, ext = buf.getvalue(), "jpg"
             else:
-                ext = f.filename.rsplit(".", 1)[1].lower()
-                stored = f"{uuid.uuid4().hex}.{ext}"
-                f.save(os.path.join(UPLOAD_DIR, stored))
+                data, ext = f.read(), f.filename.rsplit(".", 1)[1].lower()
+            stored = store_photo(gig.id, data, ext)
         except Exception:
-            app.logger.info("Rejected upload %r for gig %s", f.filename, gig.id)
+            app.logger.warning("Rejected or failed upload %r for gig %s", f.filename, gig.id, exc_info=True)
             skipped += 1
             continue
         db.session.add(GigPhoto(gig_id=gig.id, filename=stored))
@@ -461,7 +567,9 @@ def save_photos(gig, files):
 def flash_photo_result(added, skipped):
     if added:
         flash(f"Added {added} photo(s).", "success")
-    if skipped:
+    if skipped and PHOTO_STORAGE == "disabled":
+        flash("Photo uploads aren't available right now. Your gig was saved without photos.", "error")
+    elif skipped:
         flash(f"{skipped} file(s) skipped (must be a JPG/PNG/WEBP image, max {MAX_PHOTOS_PER_GIG} per gig).", "error")
 
 
@@ -479,6 +587,9 @@ def inject_globals():
         "support_email": app.config["SUPPORT_EMAIL"],
         "can_see_private": can_see_private,
         "can_manage": can_manage,
+        "photo_url": photo_url,
+        "photos_enabled": PHOTO_STORAGE != "disabled",
+        "max_upload_bytes": app.config["MAX_CONTENT_LENGTH"],
     }
 
 
@@ -868,10 +979,7 @@ def delete_photo(gig_id, photo_id):
     photo = db.get_or_404(GigPhoto, photo_id)
     if not can_manage(gig) or photo.gig_id != gig.id:
         abort(403)
-    try:
-        os.remove(os.path.join(UPLOAD_DIR, photo.filename))
-    except OSError:
-        pass
+    remove_stored_photo(photo.filename)
     db.session.delete(photo)
     db.session.commit()
     flash("Photo removed.", "success")
@@ -1248,11 +1356,13 @@ def handle_unexpected(e):
     return render_template("error.html", code=500, title=title, message=message), 500
 
 
+_IMG_SOURCES = "'self' data: https://tile.openstreetmap.org" + (
+    " https://*.blob.vercel-storage.com" if PHOTO_STORAGE == "blob" else "")
 CSP = "; ".join([
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: https://tile.openstreetmap.org",
+    "img-src " + _IMG_SOURCES,
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",

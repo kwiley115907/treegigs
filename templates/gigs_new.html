@@ -7,7 +7,7 @@
   <p>Add photos for faster bids. Your street address is only shown to contractors with an account. The public only sees your city.</p>
 </div>
 
-<form method="post" class="form" enctype="multipart/form-data" style="margin-top:12px">
+<form method="post" class="form" enctype="multipart/form-data" style="margin-top:12px" data-resize-images data-max-bytes="{{ max_upload_bytes }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="row">
     <div>
@@ -65,9 +65,11 @@
     <button type="button" class="btn ghost" data-gps-fill>📍 Auto-fill GPS</button>
   </div>
 
+  {% if photos_enabled %}
   <label for="photos">Photos (optional, up to 12)</label>
   <input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple>
   <p class="muted">Photos are visible to anyone browsing. We remove hidden location data from them automatically.</p>
+  {% endif %}
 
   <button class="btn primary">Create Gig</button>
 </form>

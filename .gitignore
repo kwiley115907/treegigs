@@ -11,7 +11,10 @@ venv/
 *.db
 *.sqlite3
 uploads/
-static/uploads/
+public/static/uploads/
+
+# Vercel CLI
+.vercel/
 
 # Secrets / local config
 .env

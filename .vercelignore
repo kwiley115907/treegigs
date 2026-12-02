@@ -1,0 +1,9 @@
+# Never upload these with `vercel deploy` from your phone
+venv/
+.venv/
+*.db
+uploads/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
